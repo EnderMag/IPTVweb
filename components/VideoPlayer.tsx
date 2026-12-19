@@ -18,6 +18,8 @@ import {
   Globe,
   Server,
   Activity,
+  Copy,
+  Check,
 } from "lucide-react";
 import type { Channel, StreamFormat, StreamMode } from "@/lib/iptv/types";
 import { getHttpStatusDetail } from "@/lib/iptv/http-status";
@@ -81,9 +83,24 @@ function formatCodecLabel(codec?: string | null): string | null {
   return codec.split(".")[0]?.toUpperCase() || null;
 }
 
+function isUnsupportedBrowserAudioCodec(codec?: string | null): boolean {
+  if (!codec) return false;
+  const lower = codec.toLowerCase();
+  return (
+    lower.includes("ac-3") ||
+    lower.includes("ec-3") ||
+    lower.includes("ac3") ||
+    lower.includes("eac3") ||
+    lower.includes("dts") ||
+    lower.includes("mp4a.a5") ||
+    lower.includes("mp4a.a6")
+  );
+}
+
 interface VideoPlayerProps {
   channel: Channel | null;
   streamUrl: string | null;
+  directUrl?: string | null;
   streamMode: StreamMode;
   streamFormat: StreamFormat;
   isFavorite: boolean;
@@ -95,6 +112,7 @@ interface VideoPlayerProps {
 export function VideoPlayer({
   channel,
   streamUrl,
+  directUrl,
   streamMode,
   streamFormat,
   isFavorite,
@@ -112,6 +130,8 @@ export function VideoPlayer({
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [errorCode, setErrorCode] = useState<number | null>(null);
+  const [audioWarning, setAudioWarning] = useState<string | null>(null);
+  const [copiedUrl, setCopiedUrl] = useState(false);
   const [stats, setStats] = useState<StreamStats>({
     width: 0,
     height: 0,
@@ -145,6 +165,7 @@ export function VideoPlayer({
 
     setError(null);
     setErrorCode(null);
+    setAudioWarning(null);
     setIsBuffering(true);
     setIsPlaying(false);
     setStats({ width: 0, height: 0, fps: null, bitrateMbps: null, codec: null });
@@ -173,7 +194,9 @@ export function VideoPlayer({
             },
             {
               enableWorker: true,
-              liveBufferLatencyChasing: true,
+              enableStashBuffer: true,
+              stashInitialSize: 1024 * 1024,
+              liveBufferLatencyChasing: false,
             }
           );
 
@@ -187,7 +210,13 @@ export function VideoPlayer({
                 height?: number;
                 fps?: number;
                 videoCodec?: string;
+                audioCodec?: string;
               };
+              if (isUnsupportedBrowserAudioCodec(mediaInfo.audioCodec)) {
+                setAudioWarning(
+                  `Codec audio (${mediaInfo.audioCodec}) non décodé par ce navigateur.`
+                );
+              }
               setStats((prev) => ({
                 ...prev,
                 width: mediaInfo.width || prev.width,
@@ -223,18 +252,25 @@ export function VideoPlayer({
             enableWorker: true,
             lowLatencyMode: false,
             backBufferLength: 30,
-            maxBufferLength: 30,
-            maxMaxBufferLength: 60,
-            fragLoadingTimeOut: 30000,
+            maxBufferLength: 45,
+            maxMaxBufferLength: 90,
+            maxBufferSize: 120 * 1000 * 1000,
+            fragLoadingTimeOut: 45000,
             manifestLoadingTimeOut: 20000,
             fragLoadingMaxRetry: 4,
             levelLoadingMaxRetry: 4,
+            abrEwmaDefaultEstimate: 5_000_000,
           });
 
           const syncHlsLevelStats = (levelIndex: number) => {
             if (!hls || cancelled) return;
             const level = hls.levels?.[levelIndex];
             if (!level) return;
+            if (isUnsupportedBrowserAudioCodec(level.audioCodec)) {
+              setAudioWarning(
+                `Audio Dolby (${level.audioCodec}) non supporté par le navigateur.`
+              );
+            }
             const frameRateAttr = level.attrs?.["FRAME-RATE"];
             const parsedFps = frameRateAttr ? Math.round(Number(frameRateAttr)) : null;
             setStats((prev) => ({
@@ -656,12 +692,59 @@ export function VideoPlayer({
         </div>
       </div>
 
+      {/* Non-blocking 4K / Audio compatibility notice */}
+      {(audioWarning || (stats.height >= 2160 && streamMode === "proxy")) && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-200">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
+            <span>
+              {audioWarning
+                ? `${audioWarning} Essayez MPEG-TS (.ts) ou copiez l'URL pour VLC.`
+                : "Flux 4K détecté via Proxy API : passez en mode Direct si la lecture saccade."}
+            </span>
+          </div>
+          {stats.height >= 2160 && streamMode === "proxy" && (
+            <button
+              type="button"
+              onClick={() => onChangeStreamMode("direct")}
+              className="rounded-lg bg-amber-500/20 px-2.5 py-1 text-[11px] font-semibold text-amber-200 transition hover:bg-amber-500/30"
+            >
+              Passer en Direct (4K)
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Stream options bar (Direct vs Proxy & Format) */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-800/80 bg-zinc-900/60 px-4 py-2.5 text-xs">
         <div className="flex items-center gap-2 text-zinc-400">
           <span className="font-medium text-zinc-200">{channel.name}</span>
           <span className="text-zinc-600">•</span>
           <span>ID #{channel.id}</span>
+          {directUrl && (
+            <button
+              type="button"
+              onClick={async () => {
+                await navigator.clipboard.writeText(directUrl).catch(() => {});
+                setCopiedUrl(true);
+                setTimeout(() => setCopiedUrl(false), 2000);
+              }}
+              className="ml-1 inline-flex items-center gap-1 rounded-md border border-zinc-700/80 bg-zinc-800/80 px-2 py-0.5 text-[11px] text-zinc-300 transition hover:bg-zinc-700"
+              title="Copier l'URL directe pour ouvrir dans VLC"
+            >
+              {copiedUrl ? (
+                <>
+                  <Check className="h-3 w-3 text-emerald-400" />
+                  Copié !
+                </>
+              ) : (
+                <>
+                  <Copy className="h-3 w-3" />
+                  URL VLC
+                </>
+              )}
+            </button>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">

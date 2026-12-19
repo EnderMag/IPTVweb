@@ -72,14 +72,23 @@ export function Dashboard() {
     });
   }, [channels, favorites, selectedCategoryId, searchQuery]);
 
-  const streamUrl = useMemo(() => {
-    if (!credentials || !selectedChannel) return null;
+  const { streamUrl, directStreamUrl } = useMemo(() => {
+    if (!credentials || !selectedChannel) {
+      return { streamUrl: null, directStreamUrl: null };
+    }
     const provider = createIPTVProvider(credentials);
-    return provider.buildStreamUrl(
-      selectedChannel.id,
-      streamFormat,
-      streamMode
-    );
+    return {
+      streamUrl: provider.buildStreamUrl(
+        selectedChannel.id,
+        streamFormat,
+        streamMode
+      ),
+      directStreamUrl: provider.buildStreamUrl(
+        selectedChannel.id,
+        streamFormat,
+        "direct"
+      ),
+    };
   }, [credentials, selectedChannel, streamFormat, streamMode]);
 
   const isStatusActive =
@@ -396,6 +405,7 @@ export function Dashboard() {
           <VideoPlayer
             channel={selectedChannel}
             streamUrl={streamUrl}
+            directUrl={directStreamUrl}
             streamMode={streamMode}
             streamFormat={streamFormat}
             isFavorite={

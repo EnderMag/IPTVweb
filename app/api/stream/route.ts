@@ -141,6 +141,7 @@ export async function GET(request: NextRequest) {
     );
     responseHeaders.set("Cache-Control", "no-store");
     responseHeaders.set("Access-Control-Allow-Origin", "*");
+    responseHeaders.set("X-Accel-Buffering", "no");
 
     const contentLength = upstream.headers.get("content-length");
     if (contentLength) {
