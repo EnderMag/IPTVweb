@@ -186,11 +186,16 @@ export function VideoPlayer({
             return;
           }
 
+          const absoluteStreamUrl = new URL(
+            streamUrl,
+            window.location.origin
+          ).toString();
+
           mpegtsPlayer = mpegts.createPlayer(
             {
               type: "mpegts",
               isLive: true,
-              url: streamUrl,
+              url: absoluteStreamUrl,
             },
             {
               enableWorker: true,
