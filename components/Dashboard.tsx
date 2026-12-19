@@ -200,7 +200,7 @@ export function Dashboard() {
       </header>
 
       {/* Main Content Grid */}
-      <div className="relative flex min-h-0 flex-1">
+      <div className="relative flex min-h-0 flex-1 flex-col sm:flex-row">
         {/* Categories Sidebar */}
         <aside
           className={`${
@@ -275,7 +275,7 @@ export function Dashboard() {
         </aside>
 
         {/* Channel List Column */}
-        <section className="flex w-full shrink-0 flex-col border-r border-zinc-800/80 bg-zinc-950/60 sm:w-80">
+        <section className="order-2 flex min-h-0 w-full flex-1 flex-col border-r border-zinc-800/80 bg-zinc-950/60 sm:order-1 sm:w-80 sm:flex-none">
           <div className="border-b border-zinc-800/70 p-3">
             <div className="relative">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
@@ -387,8 +387,12 @@ export function Dashboard() {
           </div>
         </section>
 
-        {/* Main Video Player Stage */}
-        <main className="hidden min-w-0 flex-1 flex-col p-4 sm:flex">
+        {/* Main Video Player Stage (single instance for desktop & mobile) */}
+        <main
+          className={`${
+            selectedChannel ? "flex" : "hidden sm:flex"
+          } order-1 min-w-0 shrink-0 flex-col p-3 sm:order-2 sm:flex-1 sm:p-4`}
+        >
           <VideoPlayer
             channel={selectedChannel}
             streamUrl={streamUrl}
@@ -405,22 +409,6 @@ export function Dashboard() {
           />
         </main>
       </div>
-
-      {/* Mobile Player Drawer when a channel is selected */}
-      {selectedChannel && (
-        <div className="border-t border-zinc-800 bg-zinc-950 p-3 sm:hidden">
-          <VideoPlayer
-            channel={selectedChannel}
-            streamUrl={streamUrl}
-            streamMode={streamMode}
-            streamFormat={streamFormat}
-            isFavorite={favorites.includes(selectedChannel.id)}
-            onToggleFavorite={() => toggleFavorite(selectedChannel.id)}
-            onChangeStreamMode={setStreamMode}
-            onChangeStreamFormat={setStreamFormat}
-          />
-        </div>
-      )}
     </div>
   );
 }

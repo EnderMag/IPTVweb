@@ -57,9 +57,11 @@ export function VideoPlayer({
     setReloadKey((k) => k + 1);
   }, []);
 
+  const channelId = channel?.id;
+
   useEffect(() => {
     const video = videoRef.current;
-    if (!video || !streamUrl || !channel) return;
+    if (!video || !streamUrl || !channelId) return;
 
     let hls: Hls | null = null;
     let mpegtsPlayer: {
@@ -121,8 +123,14 @@ export function VideoPlayer({
         if (Hls.isSupported()) {
           hls = new Hls({
             enableWorker: true,
-            lowLatencyMode: true,
+            lowLatencyMode: false,
             backBufferLength: 30,
+            maxBufferLength: 30,
+            maxMaxBufferLength: 60,
+            fragLoadingTimeOut: 30000,
+            manifestLoadingTimeOut: 20000,
+            fragLoadingMaxRetry: 4,
+            levelLoadingMaxRetry: 4,
           });
 
           hls.loadSource(streamUrl);
@@ -135,7 +143,20 @@ export function VideoPlayer({
           });
 
           hls.on(Hls.Events.ERROR, (_event, data) => {
-            if (!data.fatal || cancelled) return;
+            if (cancelled) return;
+
+            if (
+              data.details === Hls.ErrorDetails.BUFFER_ADD_CODEC_ERROR ||
+              data.details === Hls.ErrorDetails.BUFFER_INCOMPATIBLE_CODECS_ERROR
+            ) {
+              setError(
+                "Codec vidéo/audio non supporté par ce navigateur (souvent H.265/HEVC ou AC3 sur les chaînes > 720p). Essayez le format MPEG-TS (.ts) ou un autre navigateur."
+              );
+              setIsBuffering(false);
+              return;
+            }
+
+            if (!data.fatal) return;
 
             switch (data.type) {
               case Hls.ErrorTypes.NETWORK_ERROR:
@@ -187,7 +208,7 @@ export function VideoPlayer({
       video.removeAttribute("src");
       video.load();
     };
-  }, [streamUrl, channel, streamFormat, streamMode, reloadKey]);
+  }, [streamUrl, channelId, streamFormat, streamMode, reloadKey]);
 
   useEffect(() => {
     const video = videoRef.current;

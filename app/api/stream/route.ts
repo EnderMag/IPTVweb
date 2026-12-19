@@ -56,6 +56,11 @@ export async function GET(request: NextRequest) {
     );
   }
 
+  const connectController = new AbortController();
+  const connectTimeout = setTimeout(() => connectController.abort(), 20000);
+  const onClientAbort = () => connectController.abort();
+  request.signal.addEventListener("abort", onClientAbort, { once: true });
+
   try {
     const headers: Record<string, string> = {
       "User-Agent": "VLC/3.0.20 LibVLC/3.0.20",
@@ -71,9 +76,10 @@ export async function GET(request: NextRequest) {
       method: "GET",
       headers,
       redirect: "follow",
-      signal: AbortSignal.timeout(20000),
+      signal: connectController.signal,
       cache: "no-store",
     });
+    clearTimeout(connectTimeout);
 
     if (!upstream.ok && upstream.status !== 206) {
       return NextResponse.json(
@@ -124,6 +130,8 @@ export async function GET(request: NextRequest) {
       headers: responseHeaders,
     });
   } catch (err) {
+    clearTimeout(connectTimeout);
+    request.signal.removeEventListener("abort", onClientAbort);
     const isTimeout =
       err instanceof Error &&
       (err.name === "TimeoutError" || err.name === "AbortError");
