@@ -145,6 +145,8 @@ interface VideoPlayerProps {
   subtitle?: string;
   isLive?: boolean;
   isNativeVideo?: boolean;
+  isResolving?: boolean;
+  externalError?: string | null;
   streamUrl: string | null;
   directUrl?: string | null;
   streamMode: StreamMode;
@@ -161,6 +163,8 @@ export function VideoPlayer({
   subtitle,
   isLive = true,
   isNativeVideo = false,
+  isResolving = false,
+  externalError = null,
   streamUrl,
   directUrl,
   streamMode,
@@ -448,6 +452,14 @@ export function VideoPlayer({
 
             if (!data.fatal) return;
 
+            if (
+              data.details === Hls.ErrorDetails.MANIFEST_PARSING_ERROR &&
+              streamFormat === "m3u8"
+            ) {
+              onChangeStreamFormat("ts");
+              return;
+            }
+
             if (httpCode) {
               setErrorCode(httpCode);
             }
@@ -620,6 +632,34 @@ export function VideoPlayer({
       await document.exitFullscreen().catch(() => {});
     }
   };
+
+  if (isResolving) {
+    return (
+      <div className="flex h-full min-h-[360px] flex-col items-center justify-center rounded-2xl border border-zinc-800/80 bg-zinc-900/40 p-8 text-center">
+        <Loader2 className="mb-3 h-10 w-10 animate-spin text-indigo-400" />
+        <h2 className="text-base font-semibold text-zinc-200">
+          {displayTitle || "Connexion au flux..."}
+        </h2>
+        <p className="mt-1 text-xs text-zinc-500">
+          Récupération du lien de lecture auprès du portail...
+        </p>
+      </div>
+    );
+  }
+
+  if (externalError) {
+    return (
+      <div className="flex h-full min-h-[360px] flex-col items-center justify-center rounded-2xl border border-zinc-800/80 bg-zinc-900/40 p-8 text-center">
+        <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-red-500/15 text-red-400">
+          <AlertTriangle className="h-6 w-6" />
+        </div>
+        <h2 className="text-base font-semibold text-zinc-200">
+          Impossible de lancer la lecture
+        </h2>
+        <p className="mt-1.5 max-w-md text-xs text-red-300">{externalError}</p>
+      </div>
+    );
+  }
 
   if (!hasMedia) {
     return (

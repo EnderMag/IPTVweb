@@ -81,14 +81,16 @@ export function Dashboard() {
   );
 
   const [stalkerLiveUrls, setStalkerLiveUrls] = useState<{
-    url: string | null;
     directUrl: string | null;
-  }>({ url: null, directUrl: null });
+    resolving: boolean;
+    error: string | null;
+  }>({ directUrl: null, resolving: false, error: null });
 
   const [stalkerOverlayUrls, setStalkerOverlayUrls] = useState<{
-    url: string | null;
     directUrl: string | null;
-  }>({ url: null, directUrl: null });
+    resolving: boolean;
+    error: string | null;
+  }>({ directUrl: null, resolving: false, error: null });
 
   const filteredChannels = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
@@ -113,40 +115,57 @@ export function Dashboard() {
   // Resolve Live TV stream URLs (sync for Xtream, async create_link for Stalker)
   useEffect(() => {
     if (!provider || !selectedChannel || !provider.resolveStreamUrl) {
-      setStalkerLiveUrls({ url: null, directUrl: null });
+      setStalkerLiveUrls({ directUrl: null, resolving: false, error: null });
       return;
     }
 
     let cancelled = false;
     const cmd = selectedChannel.cmd || selectedChannel.id;
+    setStalkerLiveUrls({ directUrl: null, resolving: true, error: null });
 
     provider
       .resolveStreamUrl("live", cmd, "direct", { format: streamFormat })
       .then((directUrl) => {
         if (cancelled) return;
-        const proxied =
-          streamMode === "direct"
-            ? directUrl
-            : `/api/stream?url=${encodeURIComponent(directUrl)}`;
-        setStalkerLiveUrls({ url: proxied, directUrl });
+        setStalkerLiveUrls({ directUrl, resolving: false, error: null });
+        const detectedFormat = directUrl.toLowerCase().includes("m3u8")
+          ? "m3u8"
+          : "ts";
+        if (detectedFormat !== streamFormat) {
+          setStreamFormat(detectedFormat);
+        }
       })
-      .catch(() => {
-        if (!cancelled) setStalkerLiveUrls({ url: null, directUrl: null });
+      .catch((err) => {
+        if (!cancelled) {
+          setStalkerLiveUrls({
+            directUrl: null,
+            resolving: false,
+            error:
+              err instanceof Error
+                ? err.message
+                : "Impossible de résoudre le flux Stalker (create_link).",
+          });
+        }
       });
 
     return () => {
       cancelled = true;
     };
-  }, [provider, selectedChannel, streamFormat, streamMode]);
+  }, [provider, selectedChannel]);
 
   const { streamUrl, directStreamUrl } = useMemo(() => {
     if (!provider || !selectedChannel) {
       return { streamUrl: null, directStreamUrl: null };
     }
     if (provider.resolveStreamUrl) {
+      const direct = stalkerLiveUrls.directUrl;
+      if (!direct) return { streamUrl: null, directStreamUrl: null };
       return {
-        streamUrl: stalkerLiveUrls.url,
-        directStreamUrl: stalkerLiveUrls.directUrl,
+        streamUrl:
+          streamMode === "direct"
+            ? direct
+            : `/api/stream?url=${encodeURIComponent(direct)}`,
+        directStreamUrl: direct,
       };
     }
     return {
@@ -161,7 +180,7 @@ export function Dashboard() {
         "direct"
       ),
     };
-  }, [provider, selectedChannel, streamFormat, streamMode, stalkerLiveUrls]);
+  }, [provider, selectedChannel, streamFormat, streamMode, stalkerLiveUrls.directUrl]);
 
   // Resolve Overlay playback URLs (VOD / Series / Replay)
   useEffect(() => {
@@ -171,13 +190,14 @@ export function Dashboard() {
       activePlayback.kind === "live" ||
       !provider.resolveStreamUrl
     ) {
-      setStalkerOverlayUrls({ url: null, directUrl: null });
+      setStalkerOverlayUrls({ directUrl: null, resolving: false, error: null });
       return;
     }
 
     let cancelled = false;
     const kind = activePlayback.kind === "replay" ? "live" : activePlayback.kind;
     const cmd = activePlayback.cmd || activePlayback.id;
+    setStalkerOverlayUrls({ directUrl: null, resolving: true, error: null });
 
     provider
       .resolveStreamUrl(kind, cmd, "direct", {
@@ -186,20 +206,25 @@ export function Dashboard() {
       })
       .then((directUrl) => {
         if (cancelled) return;
-        const proxied =
-          streamMode === "direct"
-            ? directUrl
-            : `/api/stream?url=${encodeURIComponent(directUrl)}`;
-        setStalkerOverlayUrls({ url: proxied, directUrl });
+        setStalkerOverlayUrls({ directUrl, resolving: false, error: null });
       })
-      .catch(() => {
-        if (!cancelled) setStalkerOverlayUrls({ url: null, directUrl: null });
+      .catch((err) => {
+        if (!cancelled) {
+          setStalkerOverlayUrls({
+            directUrl: null,
+            resolving: false,
+            error:
+              err instanceof Error
+                ? err.message
+                : "Impossible de résoudre le flux Stalker (create_link).",
+          });
+        }
       });
 
     return () => {
       cancelled = true;
     };
-  }, [provider, activePlayback, streamMode]);
+  }, [provider, activePlayback]);
 
   const overlayPlaybackUrls = useMemo(() => {
     if (!provider || !activePlayback || activePlayback.kind === "live") {
@@ -207,12 +232,16 @@ export function Dashboard() {
     }
 
     if (provider.resolveStreamUrl) {
-      const urlToCheck = stalkerOverlayUrls.directUrl || "";
-      const isHls = urlToCheck.toLowerCase().includes(".m3u8");
+      const direct = stalkerOverlayUrls.directUrl;
+      if (!direct) return { url: null, directUrl: null, isNativeVideo: false };
+      const isHls = direct.toLowerCase().includes(".m3u8");
       return {
-        url: stalkerOverlayUrls.url,
-        directUrl: stalkerOverlayUrls.directUrl,
-        isNativeVideo: Boolean(urlToCheck) && !isHls,
+        url:
+          streamMode === "direct"
+            ? direct
+            : `/api/stream?url=${encodeURIComponent(direct)}`,
+        directUrl: direct,
+        isNativeVideo: !isHls,
       };
     }
 
@@ -561,6 +590,8 @@ export function Dashboard() {
             >
               <VideoPlayer
                 channel={selectedChannel}
+                isResolving={stalkerLiveUrls.resolving}
+                externalError={stalkerLiveUrls.error}
                 streamUrl={streamUrl}
                 directUrl={directStreamUrl}
                 streamMode={streamMode}
@@ -612,6 +643,8 @@ export function Dashboard() {
               subtitle={activePlayback.subtitle}
               isLive={false}
               isNativeVideo={overlayPlaybackUrls.isNativeVideo}
+              isResolving={stalkerOverlayUrls.resolving}
+              externalError={stalkerOverlayUrls.error}
               streamUrl={overlayPlaybackUrls.url}
               directUrl={overlayPlaybackUrls.directUrl}
               streamMode={streamMode}
