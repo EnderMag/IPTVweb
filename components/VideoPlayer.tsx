@@ -195,7 +195,9 @@ export function VideoPlayer({
 
     return () => {
       cancelled = true;
+      video.pause();
       if (hls) {
+        hls.detachMedia();
         hls.destroy();
       }
       if (mpegtsPlayer) {
