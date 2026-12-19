@@ -96,23 +96,8 @@ async function fetchStalkerEndpoint(
   }
 
   if (action === "get_profile") {
-    url.searchParams.set("hd", "1");
-    url.searchParams.set(
-      "ver",
-      "ImageDescription: 0.2.18-r23-250; ImageDate: Wed Aug 29 10:49:26 EEST 2018; PORTAL version: 5.3.0; API Version: JS API version: 343; STB API version: 146; Player Engine version: 0x58c"
-    );
-    url.searchParams.set("num_banks", "2");
     url.searchParams.set("sn", crypto.snCut);
-    url.searchParams.set("stb_type", "MAG250");
-    url.searchParams.set("client_type", "STB");
-    url.searchParams.set("image_version", "218");
-    url.searchParams.set("video_out", "hdmi");
-    url.searchParams.set("device_id", crypto.deviceId1);
-    url.searchParams.set("device_id2", crypto.deviceId2);
-    url.searchParams.set("signature", crypto.signature);
     url.searchParams.set("auth_second_step", "1");
-    url.searchParams.set("hw_version", "1.7-BD-00");
-    url.searchParams.set("not_valid_token", "0");
   }
 
   if (extraParams) {
@@ -123,27 +108,35 @@ async function fetchStalkerEndpoint(
     }
   }
 
-  const cookieParts = [
-    `mac=${mac}`,
-    "stb_lang=en",
-    "timezone=Europe/Paris",
-  ];
-  if (token) {
-    cookieParts.push(`serial=${crypto.snCut}`, `token=${token}`);
+  const isHandshake = action === "handshake";
+  const isProfile = action === "get_profile";
+
+  const cookieParts = [`mac=${mac}`];
+  if (!isHandshake && token) {
+    cookieParts.push(`serial=${crypto.snCut}`);
   }
+  cookieParts.push("stb_lang=en", "timezone=Europe/Paris");
+  if (!isHandshake && token) {
+    cookieParts.push(`token=${token}`);
+  }
+
+  const cookieString = isHandshake
+    ? cookieParts.join("; ")
+    : `${cookieParts.join("; ")};`;
 
   const headers: Record<string, string> = {
     "User-Agent":
       "Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWebKit/533.3 (KHTML, like Gecko) MAG250 stbapp ver: 2 rev: 250 Safari/533.3",
     "X-User-Agent": "Model: MAG250; Link: WiFi",
     Referer: `${baseHost}/c/`,
-    Cookie: `${cookieParts.join("; ")};`,
-    Accept: "application/json, text/javascript, */*; q=0.01",
+    Cookie: cookieString,
   };
 
-  if (token) {
+  if (!isHandshake && token) {
     headers["Authorization"] = `Bearer ${token}`;
-    headers["X-Device-Id"] = crypto.deviceId1;
+    if (!isProfile) {
+      headers["X-Device-Id"] = crypto.deviceId1;
+    }
     headers["X-Serial-Number"] = crypto.snCut;
   }
 
