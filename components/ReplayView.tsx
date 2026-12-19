@@ -13,6 +13,7 @@ import {
 import { useIPTVStore } from "@/store/use-iptv-store";
 import { createIPTVProvider } from "@/lib/iptv/provider-factory";
 import type { Channel, EpgProgram } from "@/lib/iptv/types";
+import { MediaPoster } from "./MediaPoster";
 
 function formatTime(ts: number, fallback: string): string {
   if (!ts) return fallback;
@@ -147,17 +148,12 @@ export function ReplayView() {
                 >
                   <div className="flex min-w-0 items-center gap-2.5">
                     <div className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-zinc-900 ring-1 ring-zinc-800">
-                      {ch.streamIcon ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img
-                          src={ch.streamIcon}
-                          alt={ch.name}
-                          loading="lazy"
-                          className="h-full w-full object-contain p-0.5"
-                        />
-                      ) : (
-                        <Tv className="h-4 w-4 text-zinc-600" />
-                      )}
+                      <MediaPoster
+                        src={ch.streamIcon}
+                        alt={ch.name}
+                        className="h-full w-full object-contain p-0.5"
+                        fallback={<Tv className="h-4 w-4 text-zinc-600" />}
+                      />
                     </div>
                     <span className="truncate text-xs font-medium">
                       {ch.name}

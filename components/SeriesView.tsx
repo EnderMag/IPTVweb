@@ -14,6 +14,7 @@ import {
 import { useIPTVStore } from "@/store/use-iptv-store";
 import { createIPTVProvider } from "@/lib/iptv/provider-factory";
 import type { SeriesDetails, SeriesEpisode, SeriesItem } from "@/lib/iptv/types";
+import { MediaPoster } from "./MediaPoster";
 
 export function SeriesView() {
   const {
@@ -111,18 +112,16 @@ export function SeriesView() {
 
         <div className="flex flex-col gap-6 rounded-2xl border border-zinc-800/80 bg-zinc-900/50 p-5 sm:flex-row">
           <div className="h-56 w-40 shrink-0 overflow-hidden rounded-xl bg-zinc-950">
-            {selectedSeries.cover ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={selectedSeries.cover}
-                alt={selectedSeries.name}
-                className="h-full w-full object-cover"
-              />
-            ) : (
-              <div className="flex h-full w-full items-center justify-center text-zinc-700">
-                <Clapperboard className="h-10 w-10" />
-              </div>
-            )}
+            <MediaPoster
+              src={seriesDetails?.info.cover || selectedSeries.cover}
+              alt={selectedSeries.name}
+              className="h-full w-full object-cover"
+              fallback={
+                <div className="flex h-full w-full items-center justify-center text-zinc-700">
+                  <Clapperboard className="h-10 w-10" />
+                </div>
+              }
+            />
           </div>
 
           <div className="flex-1">
@@ -290,19 +289,16 @@ export function SeriesView() {
                   className="group flex flex-col overflow-hidden rounded-xl border border-zinc-800/80 bg-zinc-900/60 text-left transition hover:border-indigo-500/50 hover:bg-zinc-900"
                 >
                   <div className="relative aspect-[2/3] w-full overflow-hidden bg-zinc-950">
-                    {item.cover ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={item.cover}
-                        alt={item.name}
-                        loading="lazy"
-                        className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
-                      />
-                    ) : (
-                      <div className="flex h-full w-full items-center justify-center text-zinc-700">
-                        <Clapperboard className="h-8 w-8" />
-                      </div>
-                    )}
+                    <MediaPoster
+                      src={item.cover}
+                      alt={item.name}
+                      className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
+                      fallback={
+                        <div className="flex h-full w-full items-center justify-center text-zinc-700">
+                          <Clapperboard className="h-8 w-8" />
+                        </div>
+                      }
+                    />
                     {item.rating && item.rating !== "0" && (
                       <span className="absolute left-2 top-2 inline-flex items-center gap-1 rounded-md bg-black/75 px-1.5 py-0.5 text-[10px] font-semibold text-amber-400 backdrop-blur">
                         <Star className="h-2.5 w-2.5 fill-amber-400" />

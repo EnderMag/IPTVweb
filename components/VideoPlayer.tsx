@@ -20,9 +20,12 @@ import {
   Activity,
   Copy,
   Check,
+  AudioLines,
+  Settings2,
 } from "lucide-react";
 import type { Channel, StreamFormat, StreamMode } from "@/lib/iptv/types";
 import { getHttpStatusDetail } from "@/lib/iptv/http-status";
+import { useIPTVStore } from "@/store/use-iptv-store";
 
 interface StreamStats {
   width: number;
@@ -97,6 +100,36 @@ function isUnsupportedBrowserAudioCodec(codec?: string | null): boolean {
   );
 }
 
+async function checkBrowserAudioCodecSupport(codec?: string | null): Promise<boolean> {
+  if (!codec) return true;
+  if (isUnsupportedBrowserAudioCodec(codec)) {
+    if (
+      typeof MediaSource !== "undefined" &&
+      MediaSource.isTypeSupported(`video/mp4; codecs="${codec}"`)
+    ) {
+      return true;
+    }
+    if (
+      typeof window !== "undefined" &&
+      "AudioDecoder" in window &&
+      typeof (window as unknown as { AudioDecoder?: { isConfigSupported?: (cfg: { codec: string; sampleRate: number; numberOfChannels: number }) => Promise<{ supported: boolean }> } }).AudioDecoder?.isConfigSupported === "function"
+    ) {
+      try {
+        const res = await (window as unknown as { AudioDecoder: { isConfigSupported: (cfg: { codec: string; sampleRate: number; numberOfChannels: number }) => Promise<{ supported: boolean }> } }).AudioDecoder.isConfigSupported({
+          codec,
+          sampleRate: 48000,
+          numberOfChannels: 2,
+        });
+        return Boolean(res?.supported);
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  }
+  return true;
+}
+
 function formatDurationSec(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return "00:00";
   const hrs = Math.floor(seconds / 3600);
@@ -151,6 +184,9 @@ export function VideoPlayer({
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
+  const [useTranscodeAudio, setUseTranscodeAudio] = useState(false);
+  const [transcoderAvailable, setTranscoderAvailable] = useState(false);
+  const [showWorkerSettings, setShowWorkerSettings] = useState(false);
   const [stats, setStats] = useState<StreamStats>({
     width: 0,
     height: 0,
@@ -160,6 +196,43 @@ export function VideoPlayer({
   });
   const [reloadKey, setReloadKey] = useState(0);
 
+  const { autoTranscodeAudio, ffmpegWorkerUrl, setFfmpegWorkerUrl } =
+    useIPTVStore();
+
+  // Reset transcode override when changing channel/stream
+  useEffect(() => {
+    setUseTranscodeAudio(false);
+  }, [streamUrl]);
+
+  // Check if FFmpeg transcoder (env worker or local binary) is available
+  useEffect(() => {
+    let active = true;
+    const workerParam = ffmpegWorkerUrl.trim()
+      ? `&worker=${encodeURIComponent(ffmpegWorkerUrl.trim())}`
+      : "";
+    fetch(`/api/transcode?status=1${workerParam}`)
+      .then((r) => r.json())
+      .then((data: { available?: boolean }) => {
+        if (active) setTranscoderAvailable(Boolean(data?.available));
+      })
+      .catch(() => {
+        if (active) setTranscoderAvailable(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [ffmpegWorkerUrl]);
+
+  const effectiveTranscodeUrl =
+    useTranscodeAudio && directUrl
+      ? ffmpegWorkerUrl.trim()
+        ? `${ffmpegWorkerUrl.trim().replace(/\/+$/, "")}/transcode?url=${encodeURIComponent(directUrl)}`
+        : `/api/transcode?url=${encodeURIComponent(directUrl)}`
+      : null;
+
+  const activePlaybackUrl = effectiveTranscodeUrl || streamUrl;
+  const activeIsNativeVideo = Boolean(effectiveTranscodeUrl) || isNativeVideo;
+
   const handleRetry = useCallback(() => {
     setError(null);
     setErrorCode(null);
@@ -167,11 +240,11 @@ export function VideoPlayer({
   }, []);
 
   const displayTitle = title || channel?.name || "";
-  const hasMedia = Boolean(streamUrl && (channel?.id || title));
+  const hasMedia = Boolean(activePlaybackUrl && (channel?.id || title));
 
   useEffect(() => {
     const video = videoRef.current;
-    if (!video || !streamUrl || !hasMedia) return;
+    if (!video || !activePlaybackUrl || !hasMedia) return;
 
     let hls: Hls | null = null;
     let mpegtsPlayer: {
@@ -194,8 +267,8 @@ export function VideoPlayer({
 
     const startPlayback = async () => {
       try {
-        if (isNativeVideo) {
-          video.src = streamUrl;
+        if (activeIsNativeVideo) {
+          video.src = activePlaybackUrl;
           video.play().catch(() => {});
           return;
         }
@@ -215,7 +288,7 @@ export function VideoPlayer({
           }
 
           const absoluteStreamUrl = new URL(
-            streamUrl,
+            activePlaybackUrl,
             window.location.origin
           ).toString();
 
@@ -245,9 +318,18 @@ export function VideoPlayer({
                 videoCodec?: string;
                 audioCodec?: string;
               };
-              if (isUnsupportedBrowserAudioCodec(mediaInfo.audioCodec)) {
-                setAudioWarning(
-                  `Codec audio (${mediaInfo.audioCodec}) non décodé par ce navigateur.`
+              if (mediaInfo.audioCodec) {
+                checkBrowserAudioCodecSupport(mediaInfo.audioCodec).then(
+                  (supported) => {
+                    if (cancelled || supported) return;
+                    if (autoTranscodeAudio && transcoderAvailable && directUrl) {
+                      setUseTranscodeAudio(true);
+                    } else {
+                      setAudioWarning(
+                        `Codec audio (${mediaInfo.audioCodec}) non décodé par ce navigateur.`
+                      );
+                    }
+                  }
                 );
               }
               setStats((prev) => ({
@@ -299,9 +381,18 @@ export function VideoPlayer({
             if (!hls || cancelled) return;
             const level = hls.levels?.[levelIndex];
             if (!level) return;
-            if (isUnsupportedBrowserAudioCodec(level.audioCodec)) {
-              setAudioWarning(
-                `Audio Dolby (${level.audioCodec}) non supporté par le navigateur.`
+            if (level.audioCodec) {
+              checkBrowserAudioCodecSupport(level.audioCodec).then(
+                (supported) => {
+                  if (cancelled || supported) return;
+                  if (autoTranscodeAudio && transcoderAvailable && directUrl) {
+                    setUseTranscodeAudio(true);
+                  } else {
+                    setAudioWarning(
+                      `Audio Dolby (${level.audioCodec}) non supporté par le navigateur.`
+                    );
+                  }
+                }
               );
             }
             const frameRateAttr = level.attrs?.["FRAME-RATE"];
@@ -317,7 +408,7 @@ export function VideoPlayer({
             }));
           };
 
-          hls.loadSource(streamUrl);
+          hls.loadSource(activePlaybackUrl);
           hls.attachMedia(video);
 
           hls.on(Hls.Events.MANIFEST_PARSED, (_event, data) => {
@@ -380,7 +471,7 @@ export function VideoPlayer({
           });
         } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
           // Native HLS (Safari / iOS)
-          video.src = streamUrl;
+          video.src = activePlaybackUrl;
           video.play().catch(() => {});
         } else {
           setError("Votre navigateur ne supporte pas la lecture HLS.");
@@ -413,7 +504,14 @@ export function VideoPlayer({
       video.removeAttribute("src");
       video.load();
     };
-  }, [streamUrl, hasMedia, isNativeVideo, streamFormat, streamMode, reloadKey]);
+  }, [
+    activePlaybackUrl,
+    hasMedia,
+    activeIsNativeVideo,
+    streamFormat,
+    streamMode,
+    reloadKey,
+  ]);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -469,9 +567,18 @@ export function VideoPlayer({
         vid.audioTracks !== undefined && vid.audioTracks.length === 0;
 
       if (noMozAudio || noWebkitAudio || noAudioTracks) {
-        setAudioWarning(
-          "Aucune piste audio décodée (souvent Dolby E-AC-3 / AC-3 sur les chaînes 4K, non supporté par ce navigateur)."
-        );
+        if (
+          autoTranscodeAudio &&
+          transcoderAvailable &&
+          directUrl &&
+          !useTranscodeAudio
+        ) {
+          setUseTranscodeAudio(true);
+        } else {
+          setAudioWarning(
+            "Aucune piste audio décodée (souvent Dolby E-AC-3 / AC-3 sur les chaînes 4K, non supporté par ce navigateur)."
+          );
+        }
       }
     }, 3000);
 
@@ -479,7 +586,7 @@ export function VideoPlayer({
       clearInterval(interval);
       clearTimeout(audioCheckTimer);
     };
-  }, [isPlaying]);
+  }, [isPlaying, autoTranscodeAudio, transcoderAvailable, directUrl, useTranscodeAudio]);
 
   useEffect(() => {
     const handleFsChange = () => {
@@ -625,6 +732,12 @@ export function VideoPlayer({
                 {stats.codec && (
                   <span className="hidden rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-semibold text-zinc-300 xl:inline">
                     {stats.codec}
+                  </span>
+                )}
+                {useTranscodeAudio && (
+                  <span className="inline-flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300">
+                    <AudioLines className="h-3 w-3" />
+                    AAC 2.0
                   </span>
                 )}
               </div>
@@ -802,15 +915,47 @@ export function VideoPlayer({
                 : "Flux 4K détecté via Proxy API : passez en mode Direct si la lecture saccade."}
             </span>
           </div>
-          {stats.height >= 2160 && streamMode === "proxy" && (
-            <button
-              type="button"
-              onClick={() => onChangeStreamMode("direct")}
-              className="rounded-lg bg-amber-500/20 px-2.5 py-1 text-[11px] font-semibold text-amber-200 transition hover:bg-amber-500/30"
-            >
-              Passer en Direct (4K)
-            </button>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {audioWarning && transcoderAvailable && directUrl && !useTranscodeAudio && (
+              <button
+                type="button"
+                onClick={() => setUseTranscodeAudio(true)}
+                className="rounded-lg bg-emerald-500/20 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 transition hover:bg-emerald-500/30"
+              >
+                Transcoder Audio en AAC (FFmpeg)
+              </button>
+            )}
+            {stats.height >= 2160 && streamMode === "proxy" && !useTranscodeAudio && (
+              <button
+                type="button"
+                onClick={() => onChangeStreamMode("direct")}
+                className="rounded-lg bg-amber-500/20 px-2.5 py-1 text-[11px] font-semibold text-amber-200 transition hover:bg-amber-500/30"
+              >
+                Passer en Direct (4K)
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Optional FFmpeg Worker URL config */}
+      {showWorkerSettings && (
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-zinc-800 bg-zinc-900/90 px-4 py-2.5 text-xs">
+          <span className="font-medium text-zinc-300">
+            Worker FFmpeg (optionnel) :
+          </span>
+          <input
+            type="text"
+            value={ffmpegWorkerUrl}
+            onChange={(e) => setFfmpegWorkerUrl(e.target.value)}
+            placeholder="https://mon-worker-ffmpeg.exemple.com"
+            className="min-w-[240px] flex-1 rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-xs text-white placeholder-zinc-500 outline-none focus:border-indigo-500"
+          />
+          <span className="text-[11px] text-zinc-400">
+            {transcoderAvailable
+              ? "Worker actif (prêt pour AC-3 / E-AC-3 → AAC 2.0)"
+              : "Aucun worker détecté (FFmpeg local ou FFMPEG_WORKER_URL requis)"}
+          </span>
         </div>
       )}
 
@@ -851,6 +996,44 @@ export function VideoPlayer({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {/* Audio AAC FFmpeg Transcode Toggle */}
+          {directUrl && (
+            <div className="flex items-center rounded-lg border border-zinc-800 bg-zinc-950 p-0.5">
+              <button
+                type="button"
+                disabled={!transcoderAvailable && !useTranscodeAudio}
+                onClick={() => setUseTranscodeAudio((prev) => !prev)}
+                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 font-medium transition ${
+                  useTranscodeAudio
+                    ? "bg-emerald-600 text-white"
+                    : transcoderAvailable
+                    ? "text-zinc-400 hover:text-zinc-200"
+                    : "cursor-not-allowed text-zinc-600"
+                }`}
+                title={
+                  transcoderAvailable
+                    ? "Forcer le transcodage audio FFmpeg (AC-3/E-AC-3 → AAC 2.0 192k, vidéo intacte)"
+                    : "Configurez un Worker FFmpeg pour transcoder l'audio E-AC-3"
+                }
+              >
+                <AudioLines className="h-3 w-3" />
+                Audio AAC
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowWorkerSettings((prev) => !prev)}
+                className={`rounded-md p-1 transition ${
+                  showWorkerSettings
+                    ? "bg-zinc-800 text-white"
+                    : "text-zinc-400 hover:text-zinc-200"
+                }`}
+                title="Configurer l'URL du Worker FFmpeg"
+              >
+                <Settings2 className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+
           {/* Stream Mode Toggle */}
           <div className="flex items-center rounded-lg border border-zinc-800 bg-zinc-950 p-0.5">
             <button

@@ -36,6 +36,8 @@ interface IPTVState {
   favorites: string[];
   streamMode: StreamMode;
   streamFormat: StreamFormat;
+  autoTranscodeAudio: boolean;
+  ffmpegWorkerUrl: string;
 
   // Session state
   activeTab: AppTab;
@@ -86,6 +88,8 @@ interface IPTVState {
   setSearchQuery: (query: string) => void;
   setStreamMode: (mode: StreamMode) => void;
   setStreamFormat: (format: StreamFormat) => void;
+  setAutoTranscodeAudio: (enabled: boolean) => void;
+  setFfmpegWorkerUrl: (url: string) => void;
   clearError: () => void;
 }
 
@@ -97,6 +101,8 @@ export const useIPTVStore = create<IPTVState>()(
       favorites: [],
       streamMode: "proxy",
       streamFormat: "m3u8",
+      autoTranscodeAudio: true,
+      ffmpegWorkerUrl: "",
 
       activeTab: "live",
       accountInfo: null,
@@ -313,6 +319,10 @@ export const useIPTVStore = create<IPTVState>()(
 
       setStreamFormat: (format) => set({ streamFormat: format }),
 
+      setAutoTranscodeAudio: (enabled) => set({ autoTranscodeAudio: enabled }),
+
+      setFfmpegWorkerUrl: (url) => set({ ffmpegWorkerUrl: url }),
+
       clearError: () => set({ error: null }),
     }),
     {
@@ -323,6 +333,8 @@ export const useIPTVStore = create<IPTVState>()(
         favorites: state.favorites,
         streamMode: state.streamMode,
         streamFormat: state.streamFormat,
+        autoTranscodeAudio: state.autoTranscodeAudio,
+        ffmpegWorkerUrl: state.ffmpegWorkerUrl,
       }),
       onRehydrateStorage: () => (state) => {
         state?.setHasHydrated(true);

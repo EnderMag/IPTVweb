@@ -25,6 +25,7 @@ import { VodView } from "./VodView";
 import { SeriesView } from "./SeriesView";
 import { EpgView } from "./EpgView";
 import { ReplayView } from "./ReplayView";
+import { MediaPoster } from "./MediaPoster";
 
 function formatExpDate(expDate: number | null): string {
   if (!expDate) return "Illimitée";
@@ -412,20 +413,12 @@ export function Dashboard() {
                     >
                       <div className="flex min-w-0 items-center gap-2.5">
                         <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-zinc-900 ring-1 ring-zinc-800">
-                          {channel.streamIcon ? (
-                            // eslint-disable-next-line @next/next/no-img-element
-                            <img
-                              src={channel.streamIcon}
-                              alt={channel.name}
-                              loading="lazy"
-                              className="h-full w-full object-contain p-0.5"
-                              onError={(e) => {
-                                e.currentTarget.style.display = "none";
-                              }}
-                            />
-                          ) : (
-                            <Tv className="h-4 w-4 text-zinc-600" />
-                          )}
+                          <MediaPoster
+                            src={channel.streamIcon}
+                            alt={channel.name}
+                            className="h-full w-full object-contain p-0.5"
+                            fallback={<Tv className="h-4 w-4 text-zinc-600" />}
+                          />
                         </div>
                         <span className="truncate text-xs font-medium">
                           {channel.name}
