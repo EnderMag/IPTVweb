@@ -11,9 +11,11 @@ import {
   Clock,
   Calendar,
   Layers,
+  Download,
 } from "lucide-react";
 import { useIPTVStore } from "@/store/use-iptv-store";
 import { createIPTVProvider } from "@/lib/iptv/provider-factory";
+import { downloadVodMedia } from "@/lib/iptv/download";
 import type { VodDetails, VodItem } from "@/lib/iptv/types";
 import { MediaPoster } from "./MediaPoster";
 
@@ -33,6 +35,24 @@ export function VodView() {
   const [selectedVod, setSelectedVod] = useState<VodItem | null>(null);
   const [vodDetails, setVodDetails] = useState<VodDetails | null>(null);
   const [loadingDetails, setLoadingDetails] = useState(false);
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
+
+  const handleDownloadVod = async (item: VodItem, details?: VodDetails | null) => {
+    if (!credentials || downloadingId) return;
+    setDownloadingId(item.id);
+    try {
+      await downloadVodMedia(credentials, {
+        kind: "vod",
+        id: item.id,
+        title: details?.name || item.name,
+        containerExtension:
+          details?.containerExtension || item.containerExtension || "mp4",
+        cmd: item.cmd,
+      });
+    } finally {
+      setDownloadingId(null);
+    }
+  };
 
   const filteredVod = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -169,11 +189,18 @@ export function VodView() {
           ) : (
             <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
               {filteredVod.slice(0, 120).map((item) => (
-                <button
+                <div
                   key={item.id}
-                  type="button"
                   onClick={() => handleOpenVod(item)}
-                  className="group flex flex-col overflow-hidden rounded-xl border border-zinc-800/80 bg-zinc-900/60 text-left transition hover:border-indigo-500/50 hover:bg-zinc-900"
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      handleOpenVod(item);
+                    }
+                  }}
+                  className="group flex cursor-pointer flex-col overflow-hidden rounded-xl border border-zinc-800/80 bg-zinc-900/60 text-left transition hover:border-indigo-500/50 hover:bg-zinc-900"
                 >
                   <div className="relative aspect-[2/3] w-full overflow-hidden bg-zinc-950">
                     <MediaPoster
@@ -192,6 +219,21 @@ export function VodView() {
                         {item.rating}
                       </span>
                     )}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleDownloadVod(item);
+                      }}
+                      title="Télécharger ce film"
+                      className="absolute right-2 top-2 flex h-7 w-7 items-center justify-center rounded-lg bg-black/75 text-zinc-200 opacity-100 backdrop-blur transition hover:bg-indigo-600 hover:text-white sm:opacity-0 sm:group-hover:opacity-100"
+                    >
+                      {downloadingId === item.id ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Download className="h-3.5 w-3.5" />
+                      )}
+                    </button>
                     <span className="absolute bottom-2 right-2 rounded bg-black/75 px-1.5 py-0.5 text-[10px] font-mono uppercase text-zinc-300 backdrop-blur">
                       {item.containerExtension}
                     </span>
@@ -201,7 +243,7 @@ export function VodView() {
                       {item.name}
                     </p>
                   </div>
-                </button>
+                </div>
               ))}
             </div>
           )}
@@ -286,7 +328,7 @@ export function VodView() {
                   </div>
                 )}
 
-                <div className="mt-6 flex items-center gap-3">
+                <div className="mt-6 flex flex-wrap items-center gap-3">
                   <button
                     type="button"
                     onClick={() => handlePlayVod(selectedVod, vodDetails)}
@@ -294,6 +336,19 @@ export function VodView() {
                   >
                     <Play className="h-4 w-4 fill-white" />
                     Regarder le film
+                  </button>
+                  <button
+                    type="button"
+                    disabled={downloadingId === selectedVod.id}
+                    onClick={() => handleDownloadVod(selectedVod, vodDetails)}
+                    className="inline-flex items-center gap-2 rounded-xl border border-zinc-700 bg-zinc-800 px-4 py-2.5 text-sm font-semibold text-zinc-200 transition hover:bg-zinc-700 disabled:opacity-60"
+                  >
+                    {downloadingId === selectedVod.id ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Download className="h-4 w-4" />
+                    )}
+                    Télécharger
                   </button>
                 </div>
               </div>

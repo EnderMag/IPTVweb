@@ -10,9 +10,11 @@ import {
   Loader2,
   Layers,
   ArrowLeft,
+  Download,
 } from "lucide-react";
 import { useIPTVStore } from "@/store/use-iptv-store";
 import { createIPTVProvider } from "@/lib/iptv/provider-factory";
+import { downloadVodMedia } from "@/lib/iptv/download";
 import type { SeriesDetails, SeriesEpisode, SeriesItem } from "@/lib/iptv/types";
 import { MediaPoster } from "./MediaPoster";
 
@@ -35,6 +37,41 @@ export function SeriesView() {
   );
   const [activeSeason, setActiveSeason] = useState<number>(1);
   const [loadingDetails, setLoadingDetails] = useState(false);
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const [downloadingSeason, setDownloadingSeason] = useState(false);
+
+  const handleDownloadEpisode = async (ep: SeriesEpisode) => {
+    if (!credentials || !selectedSeries) return;
+    setDownloadingId(ep.id);
+    try {
+      await downloadVodMedia(credentials, {
+        kind: "series",
+        id: ep.id,
+        title: `${selectedSeries.name} S${String(ep.seasonNum).padStart(
+          2,
+          "0"
+        )}E${String(ep.episodeNum).padStart(2, "0")}`,
+        containerExtension: ep.containerExtension || "mp4",
+        cmd: ep.cmd,
+        seriesNum: ep.episodeNum,
+      });
+    } finally {
+      setDownloadingId(null);
+    }
+  };
+
+  const handleDownloadSeason = async (episodes: SeriesEpisode[]) => {
+    if (!credentials || !selectedSeries || downloadingSeason) return;
+    setDownloadingSeason(true);
+    try {
+      for (const ep of episodes) {
+        await handleDownloadEpisode(ep);
+        await new Promise((r) => setTimeout(r, 800));
+      }
+    } finally {
+      setDownloadingSeason(false);
+    }
+  };
 
   const filteredSeries = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -150,32 +187,57 @@ export function SeriesView() {
           </div>
         ) : (
           <div className="mt-6">
-            {/* Season Tabs */}
-            <div className="mb-4 flex flex-wrap gap-2">
-              {seriesDetails?.seasons.map((season) => (
+            {/* Season Tabs & Batch Download */}
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap gap-2">
+                {seriesDetails?.seasons.map((season) => (
+                  <button
+                    key={season.seasonNumber}
+                    type="button"
+                    onClick={() => setActiveSeason(season.seasonNumber)}
+                    className={`rounded-xl px-4 py-2 text-xs font-semibold transition ${
+                      activeSeason === season.seasonNumber
+                        ? "bg-indigo-600 text-white"
+                        : "border border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-white"
+                    }`}
+                  >
+                    {season.name} ({season.episodeCount})
+                  </button>
+                ))}
+              </div>
+
+              {episodes.length > 0 && (
                 <button
-                  key={season.seasonNumber}
                   type="button"
-                  onClick={() => setActiveSeason(season.seasonNumber)}
-                  className={`rounded-xl px-4 py-2 text-xs font-semibold transition ${
-                    activeSeason === season.seasonNumber
-                      ? "bg-indigo-600 text-white"
-                      : "border border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-white"
-                  }`}
+                  disabled={downloadingSeason}
+                  onClick={() => handleDownloadSeason(episodes)}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-800 px-3.5 py-2 text-xs font-semibold text-zinc-200 transition hover:bg-zinc-700 disabled:opacity-60"
                 >
-                  {season.name} ({season.episodeCount})
+                  {downloadingSeason ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Download className="h-3.5 w-3.5" />
+                  )}
+                  Télécharger la saison ({episodes.length})
                 </button>
-              ))}
+              )}
             </div>
 
             {/* Episodes List */}
             <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
               {episodes.map((ep) => (
-                <button
+                <div
                   key={ep.id}
-                  type="button"
                   onClick={() => handlePlayEpisode(ep)}
-                  className="group flex items-center justify-between gap-3 rounded-xl border border-zinc-800/80 bg-zinc-900/60 p-3 text-left transition hover:border-indigo-500/50 hover:bg-zinc-900"
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      handlePlayEpisode(ep);
+                    }
+                  }}
+                  className="group flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-zinc-800/80 bg-zinc-900/60 p-3 text-left transition hover:border-indigo-500/50 hover:bg-zinc-900"
                 >
                   <div className="min-w-0">
                     <span className="text-[11px] font-semibold text-indigo-400">
@@ -190,10 +252,27 @@ export function SeriesView() {
                       </span>
                     )}
                   </div>
-                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-indigo-600/20 text-indigo-400 transition group-hover:bg-indigo-600 group-hover:text-white">
-                    <Play className="h-3.5 w-3.5 translate-x-0.5" />
-                  </span>
-                </button>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleDownloadEpisode(ep);
+                      }}
+                      title="Télécharger cet épisode"
+                      className="flex h-8 w-8 items-center justify-center rounded-lg border border-zinc-700/80 bg-zinc-800/80 text-zinc-300 transition hover:bg-zinc-700 hover:text-white"
+                    >
+                      {downloadingId === ep.id ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Download className="h-3.5 w-3.5" />
+                      )}
+                    </button>
+                    <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-600/20 text-indigo-400 transition group-hover:bg-indigo-600 group-hover:text-white">
+                      <Play className="h-3.5 w-3.5 translate-x-0.5" />
+                    </span>
+                  </div>
+                </div>
               ))}
             </div>
           </div>

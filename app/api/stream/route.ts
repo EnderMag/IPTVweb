@@ -143,6 +143,15 @@ export async function GET(request: NextRequest) {
     responseHeaders.set("Access-Control-Allow-Origin", "*");
     responseHeaders.set("X-Accel-Buffering", "no");
 
+    const downloadName = request.nextUrl.searchParams.get("download")?.trim();
+    if (downloadName) {
+      const safeName = downloadName.replace(/[<>:"/\\|?*\x00-\x1F]/g, "_");
+      responseHeaders.set(
+        "Content-Disposition",
+        `attachment; filename="${safeName}"`
+      );
+    }
+
     const contentLength = upstream.headers.get("content-length");
     if (contentLength) {
       responseHeaders.set("Content-Length", contentLength);
@@ -150,6 +159,10 @@ export async function GET(request: NextRequest) {
     const contentRange = upstream.headers.get("content-range");
     if (contentRange) {
       responseHeaders.set("Content-Range", contentRange);
+    }
+    const acceptRanges = upstream.headers.get("accept-ranges");
+    if (acceptRanges) {
+      responseHeaders.set("Accept-Ranges", acceptRanges);
     }
 
     return new NextResponse(upstream.body, {

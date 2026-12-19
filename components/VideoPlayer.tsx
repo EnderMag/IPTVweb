@@ -22,9 +22,11 @@ import {
   Check,
   AudioLines,
   Settings2,
+  Download,
 } from "lucide-react";
 import type { Channel, StreamFormat, StreamMode } from "@/lib/iptv/types";
 import { getHttpStatusDetail } from "@/lib/iptv/http-status";
+import { sanitizeFilename, triggerDirectProxyDownload } from "@/lib/iptv/download";
 import { useIPTVStore } from "@/store/use-iptv-store";
 
 interface StreamStats {
@@ -1010,28 +1012,48 @@ export function VideoPlayer({
             </>
           )}
           {directUrl && (
-            <button
-              type="button"
-              onClick={async () => {
-                await navigator.clipboard.writeText(directUrl).catch(() => {});
-                setCopiedUrl(true);
-                setTimeout(() => setCopiedUrl(false), 2000);
-              }}
-              className="ml-1 inline-flex items-center gap-1 rounded-md border border-zinc-700/80 bg-zinc-800/80 px-2 py-0.5 text-[11px] text-zinc-300 transition hover:bg-zinc-700"
-              title="Copier l'URL directe pour ouvrir dans VLC"
-            >
-              {copiedUrl ? (
-                <>
-                  <Check className="h-3 w-3 text-emerald-400" />
-                  Copié !
-                </>
-              ) : (
-                <>
-                  <Copy className="h-3 w-3" />
-                  URL VLC
-                </>
+            <>
+              <button
+                type="button"
+                onClick={async () => {
+                  await navigator.clipboard.writeText(directUrl).catch(() => {});
+                  setCopiedUrl(true);
+                  setTimeout(() => setCopiedUrl(false), 2000);
+                }}
+                className="ml-1 inline-flex items-center gap-1 rounded-md border border-zinc-700/80 bg-zinc-800/80 px-2 py-0.5 text-[11px] text-zinc-300 transition hover:bg-zinc-700"
+                title="Copier l'URL directe pour ouvrir dans VLC"
+              >
+                {copiedUrl ? (
+                  <>
+                    <Check className="h-3 w-3 text-emerald-400" />
+                    Copié !
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3 w-3" />
+                    URL VLC
+                  </>
+                )}
+              </button>
+              {!isLive && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const extMatch = directUrl.match(/\.([a-z0-9]{2,5})(?:$|\?)/i);
+                    const ext = extMatch?.[1] || "mp4";
+                    triggerDirectProxyDownload(
+                      directUrl,
+                      sanitizeFilename(displayTitle || "video", ext)
+                    );
+                  }}
+                  className="inline-flex items-center gap-1 rounded-md border border-indigo-500/40 bg-indigo-600/20 px-2 py-0.5 text-[11px] font-medium text-indigo-300 transition hover:bg-indigo-600/30"
+                  title="Télécharger la vidéo"
+                >
+                  <Download className="h-3 w-3" />
+                  Télécharger
+                </button>
               )}
-            </button>
+            </>
           )}
         </div>
 
