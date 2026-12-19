@@ -422,7 +422,30 @@ export function VideoPlayer({
       }));
     }, 1000);
 
-    return () => clearInterval(interval);
+    const audioCheckTimer = setTimeout(() => {
+      const vid = video as HTMLVideoElement & {
+        mozHasAudio?: boolean;
+        webkitAudioDecodedByteCount?: number;
+        audioTracks?: { length: number };
+      };
+      const noMozAudio = vid.mozHasAudio === false;
+      const noWebkitAudio =
+        typeof vid.webkitAudioDecodedByteCount === "number" &&
+        vid.webkitAudioDecodedByteCount === 0;
+      const noAudioTracks =
+        vid.audioTracks !== undefined && vid.audioTracks.length === 0;
+
+      if (noMozAudio || noWebkitAudio || noAudioTracks) {
+        setAudioWarning(
+          "Aucune piste audio décodée (souvent Dolby E-AC-3 / AC-3 sur les chaînes 4K, non supporté par ce navigateur)."
+        );
+      }
+    }, 3000);
+
+    return () => {
+      clearInterval(interval);
+      clearTimeout(audioCheckTimer);
+    };
   }, [isPlaying]);
 
   useEffect(() => {
