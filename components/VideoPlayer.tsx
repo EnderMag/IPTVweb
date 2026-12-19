@@ -17,8 +17,69 @@ import {
   Tv,
   Globe,
   Server,
+  Activity,
 } from "lucide-react";
 import type { Channel, StreamFormat, StreamMode } from "@/lib/iptv/types";
+import { getHttpStatusDetail } from "@/lib/iptv/http-status";
+
+interface StreamStats {
+  width: number;
+  height: number;
+  fps: number | null;
+  bitrateMbps: number | null;
+  codec: string | null;
+}
+
+function getQualityLabel(height: number): {
+  label: string;
+  badgeClass: string;
+} {
+  if (height >= 2160) {
+    return {
+      label: "4K UHD",
+      badgeClass: "bg-amber-500/20 text-amber-300 border-amber-400/40",
+    };
+  }
+  if (height >= 1440) {
+    return {
+      label: "1440p QHD",
+      badgeClass: "bg-violet-500/20 text-violet-300 border-violet-400/40",
+    };
+  }
+  if (height >= 1080) {
+    return {
+      label: "1080p FHD",
+      badgeClass: "bg-emerald-500/20 text-emerald-300 border-emerald-400/40",
+    };
+  }
+  if (height >= 720) {
+    return {
+      label: "720p HD",
+      badgeClass: "bg-sky-500/20 text-sky-300 border-sky-400/40",
+    };
+  }
+  if (height > 0) {
+    return {
+      label: `${height}p SD`,
+      badgeClass: "bg-zinc-500/20 text-zinc-300 border-zinc-400/30",
+    };
+  }
+  return {
+    label: "LIVE",
+    badgeClass: "bg-indigo-500/20 text-indigo-300 border-indigo-400/30",
+  };
+}
+
+function formatCodecLabel(codec?: string | null): string | null {
+  if (!codec) return null;
+  const lower = codec.toLowerCase();
+  if (lower.includes("avc1") || lower.includes("h264")) return "H.264";
+  if (lower.includes("hev1") || lower.includes("hvc1") || lower.includes("hevc"))
+    return "HEVC";
+  if (lower.includes("vp9")) return "VP9";
+  if (lower.includes("av01")) return "AV1";
+  return codec.split(".")[0]?.toUpperCase() || null;
+}
 
 interface VideoPlayerProps {
   channel: Channel | null;
@@ -50,10 +111,19 @@ export function VideoPlayer({
   const [volume, setVolume] = useState(0.85);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [errorCode, setErrorCode] = useState<number | null>(null);
+  const [stats, setStats] = useState<StreamStats>({
+    width: 0,
+    height: 0,
+    fps: null,
+    bitrateMbps: null,
+    codec: null,
+  });
   const [reloadKey, setReloadKey] = useState(0);
 
   const handleRetry = useCallback(() => {
     setError(null);
+    setErrorCode(null);
     setReloadKey((k) => k + 1);
   }, []);
 
@@ -74,8 +144,10 @@ export function VideoPlayer({
     let cancelled = false;
 
     setError(null);
+    setErrorCode(null);
     setIsBuffering(true);
     setIsPlaying(false);
+    setStats({ width: 0, height: 0, fps: null, bitrateMbps: null, codec: null });
 
     const startPlayback = async () => {
       try {
@@ -106,14 +178,40 @@ export function VideoPlayer({
           );
 
           mpegtsPlayer.attachMediaElement(video);
-          mpegtsPlayer.on(mpegts.Events.ERROR, () => {
-            if (!cancelled) {
+          mpegtsPlayer.on(
+            mpegts.Events.MEDIA_INFO,
+            (info: unknown) => {
+              if (cancelled || !info || typeof info !== "object") return;
+              const mediaInfo = info as {
+                width?: number;
+                height?: number;
+                fps?: number;
+                videoCodec?: string;
+              };
+              setStats((prev) => ({
+                ...prev,
+                width: mediaInfo.width || prev.width,
+                height: mediaInfo.height || prev.height,
+                fps: mediaInfo.fps ? Math.round(mediaInfo.fps) : prev.fps,
+                codec: formatCodecLabel(mediaInfo.videoCodec) || prev.codec,
+              }));
+            }
+          );
+          mpegtsPlayer.on(
+            mpegts.Events.ERROR,
+            (_type: unknown, _detail: unknown, info: unknown) => {
+              if (cancelled) return;
+              const errInfo = info as { code?: number; msg?: string } | undefined;
+              const code =
+                errInfo?.code && errInfo.code >= 100 ? errInfo.code : null;
+              setErrorCode(code);
               setError(
-                "Impossible de lire le flux MPEG-TS. Le serveur ne répond pas ou bloque le format."
+                errInfo?.msg ||
+                  "Impossible de lire le flux MPEG-TS. Le serveur ne répond pas ou bloque le format."
               );
               setIsBuffering(false);
             }
-          });
+          );
           mpegtsPlayer.load();
           await Promise.resolve(mpegtsPlayer.play()).catch(() => {});
           return;
@@ -133,22 +231,54 @@ export function VideoPlayer({
             levelLoadingMaxRetry: 4,
           });
 
+          const syncHlsLevelStats = (levelIndex: number) => {
+            if (!hls || cancelled) return;
+            const level = hls.levels?.[levelIndex];
+            if (!level) return;
+            const frameRateAttr = level.attrs?.["FRAME-RATE"];
+            const parsedFps = frameRateAttr ? Math.round(Number(frameRateAttr)) : null;
+            setStats((prev) => ({
+              width: level.width || prev.width,
+              height: level.height || prev.height,
+              fps: parsedFps && !Number.isNaN(parsedFps) ? parsedFps : prev.fps,
+              bitrateMbps: level.bitrate
+                ? Math.round((level.bitrate / 1_000_000) * 10) / 10
+                : prev.bitrateMbps,
+              codec: formatCodecLabel(level.videoCodec) || prev.codec,
+            }));
+          };
+
           hls.loadSource(streamUrl);
           hls.attachMedia(video);
 
-          hls.on(Hls.Events.MANIFEST_PARSED, () => {
+          hls.on(Hls.Events.MANIFEST_PARSED, (_event, data) => {
             if (!cancelled) {
+              if (data.levels?.length) {
+                const idx =
+                  hls && hls.currentLevel >= 0 ? hls.currentLevel : 0;
+                syncHlsLevelStats(idx);
+              }
               video.play().catch(() => {});
             }
+          });
+
+          hls.on(Hls.Events.LEVEL_SWITCHED, (_event, data) => {
+            syncHlsLevelStats(data.level);
           });
 
           hls.on(Hls.Events.ERROR, (_event, data) => {
             if (cancelled) return;
 
+            const httpCode =
+              typeof data.response?.code === "number" && data.response.code > 0
+                ? data.response.code
+                : null;
+
             if (
               data.details === Hls.ErrorDetails.BUFFER_ADD_CODEC_ERROR ||
               data.details === Hls.ErrorDetails.BUFFER_INCOMPATIBLE_CODECS_ERROR
             ) {
+              setErrorCode(httpCode);
               setError(
                 "Codec vidéo/audio non supporté par ce navigateur (souvent H.265/HEVC ou AC3 sur les chaînes > 720p). Essayez le format MPEG-TS (.ts) ou un autre navigateur."
               );
@@ -158,12 +288,16 @@ export function VideoPlayer({
 
             if (!data.fatal) return;
 
+            if (httpCode) {
+              setErrorCode(httpCode);
+            }
+
             switch (data.type) {
               case Hls.ErrorTypes.NETWORK_ERROR:
                 setError(
                   streamMode === "direct"
                     ? "Erreur réseau (CORS ou Mixed Content HTTP/HTTPS). Essayez de passer en mode Proxy API."
-                    : "Le flux ne répond pas ou a expiré via le proxy."
+                    : "Le flux ne répond pas ou a été refusé par le serveur."
                 );
                 break;
               case Hls.ErrorTypes.MEDIA_ERROR:
@@ -217,6 +351,43 @@ export function VideoPlayer({
     if (!video) return;
     video.volume = isMuted ? 0 : volume;
   }, [volume, isMuted]);
+
+  // Measure live resolution & FPS from video element
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || !isPlaying) return;
+
+    let lastFrames = video.getVideoPlaybackQuality?.().totalVideoFrames ?? 0;
+    let lastTime = performance.now();
+
+    const interval = setInterval(() => {
+      const now = performance.now();
+      const elapsedSec = (now - lastTime) / 1000;
+      const quality = video.getVideoPlaybackQuality?.();
+
+      let measuredFps: number | null = null;
+      if (quality && elapsedSec > 0.3) {
+        const deltaFrames = quality.totalVideoFrames - lastFrames;
+        if (deltaFrames >= 0) {
+          measuredFps = Math.round(deltaFrames / elapsedSec);
+        }
+        lastFrames = quality.totalVideoFrames;
+        lastTime = now;
+      }
+
+      setStats((prev) => ({
+        ...prev,
+        width: video.videoWidth || prev.width,
+        height: video.videoHeight || prev.height,
+        fps:
+          measuredFps && measuredFps > 0
+            ? measuredFps
+            : prev.fps,
+      }));
+    }, 1000);
+
+    return () => clearInterval(interval);
+  }, [isPlaying]);
 
   useEffect(() => {
     const handleFsChange = () => {
@@ -300,29 +471,68 @@ export function VideoPlayer({
         />
 
         {/* Top overlay bar */}
-        <div className="pointer-events-none absolute inset-x-0 top-0 flex items-center justify-between bg-gradient-to-b from-black/80 via-black/40 to-transparent p-4 opacity-100 transition-opacity duration-200 sm:opacity-0 sm:group-hover:opacity-100">
-          <div className="flex items-center gap-3">
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-red-600/90 px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wider text-white">
+        <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between gap-3 bg-gradient-to-b from-black/85 via-black/40 to-transparent p-3.5 sm:p-4">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-red-600/90 px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wider text-white shadow-sm">
               <Radio className="h-3 w-3 animate-pulse" />
               Direct
             </span>
-            <h3 className="truncate text-sm font-semibold text-white sm:text-base">
+            <h3 className="truncate text-sm font-semibold text-white drop-shadow sm:text-base">
               {channel.name}
             </h3>
           </div>
 
-          <button
-            type="button"
-            onClick={onToggleFavorite}
-            className="pointer-events-auto rounded-lg bg-zinc-900/70 p-2 text-zinc-300 backdrop-blur transition hover:bg-zinc-800 hover:text-amber-400"
-            title={isFavorite ? "Retirer des favoris" : "Ajouter aux favoris"}
-          >
-            <Star
-              className={`h-4 w-4 ${
-                isFavorite ? "fill-amber-400 text-amber-400" : ""
-              }`}
-            />
-          </button>
+          {/* Top-Right Telemetry HUD + Favorite */}
+          <div className="flex shrink-0 items-center gap-2">
+            {(stats.height > 0 || stats.fps) && !error && (
+              <div className="flex items-center gap-1.5 rounded-xl border border-white/10 bg-zinc-950/75 px-2.5 py-1 text-[11px] font-medium text-zinc-200 shadow-lg backdrop-blur-md">
+                {(() => {
+                  const q = getQualityLabel(stats.height);
+                  return (
+                    <span
+                      className={`rounded-md border px-1.5 py-0.5 text-[10px] font-bold tracking-wide ${q.badgeClass}`}
+                    >
+                      {q.label}
+                    </span>
+                  );
+                })()}
+                {stats.width > 0 && stats.height > 0 && (
+                  <span className="hidden font-mono text-zinc-300 md:inline">
+                    {stats.width}×{stats.height}
+                  </span>
+                )}
+                {stats.fps && (
+                  <span className="inline-flex items-center gap-1 font-mono text-emerald-300">
+                    <Activity className="h-3 w-3 text-emerald-400" />
+                    {stats.fps} fps
+                  </span>
+                )}
+                {stats.bitrateMbps && (
+                  <span className="hidden font-mono text-zinc-400 lg:inline">
+                    • {stats.bitrateMbps} Mbps
+                  </span>
+                )}
+                {stats.codec && (
+                  <span className="hidden rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-semibold text-zinc-300 xl:inline">
+                    {stats.codec}
+                  </span>
+                )}
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={onToggleFavorite}
+              className="pointer-events-auto rounded-xl border border-white/10 bg-zinc-950/75 p-2 text-zinc-300 backdrop-blur-md transition hover:bg-zinc-800 hover:text-amber-400"
+              title={isFavorite ? "Retirer des favoris" : "Ajouter aux favoris"}
+            >
+              <Star
+                className={`h-4 w-4 ${
+                  isFavorite ? "fill-amber-400 text-amber-400" : ""
+                }`}
+              />
+            </button>
+          </div>
         </div>
 
         {/* Buffering indicator */}
@@ -337,10 +547,26 @@ export function VideoPlayer({
 
         {/* Error overlay */}
         {error && (
-          <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-zinc-950/90 p-6 text-center backdrop-blur-sm">
-            <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-red-500/15 text-red-400">
+          <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-zinc-950/92 p-6 text-center backdrop-blur-sm">
+            <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-red-500/15 text-red-400 ring-1 ring-red-500/30">
               <AlertTriangle className="h-6 w-6" />
             </div>
+
+            {(() => {
+              const httpDetail = getHttpStatusDetail(errorCode);
+              if (!httpDetail) return null;
+              return (
+                <div className="mb-3 flex flex-col items-center gap-1.5">
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-red-500/40 bg-red-500/15 px-3 py-1 font-mono text-xs font-bold text-red-300">
+                    HTTP {httpDetail.code} — {httpDetail.title}
+                  </span>
+                  <p className="max-w-md text-xs text-zinc-300">
+                    {httpDetail.description}
+                  </p>
+                </div>
+              );
+            })()}
+
             <p className="max-w-md text-sm font-medium text-zinc-200">
               {error}
             </p>

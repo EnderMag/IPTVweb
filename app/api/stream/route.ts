@@ -81,11 +81,37 @@ export async function GET(request: NextRequest) {
     });
     clearTimeout(connectTimeout);
 
+    if (upstream.status === 204) {
+      return new NextResponse(null, {
+        status: 204,
+        headers: {
+          "Cache-Control": "no-store",
+          "Access-Control-Allow-Origin": "*",
+        },
+      });
+    }
+
     if (!upstream.ok && upstream.status !== 206) {
-      return NextResponse.json(
-        { error: `Flux inaccessible (HTTP ${upstream.status}).` },
-        { status: upstream.status }
-      );
+      try {
+        return NextResponse.json(
+          {
+            error: `Flux inaccessible (HTTP ${upstream.status}).`,
+            httpCode: upstream.status,
+          },
+          { status: upstream.status }
+        );
+      } catch {
+        return NextResponse.json(
+          {
+            error: `Flux inaccessible (HTTP ${upstream.status}).`,
+            httpCode: upstream.status,
+          },
+          {
+            status: 502,
+            headers: { "X-Upstream-Status": String(upstream.status) },
+          }
+        );
+      }
     }
 
     const contentType = upstream.headers.get("content-type") || "";
