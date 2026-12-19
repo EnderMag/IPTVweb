@@ -1,0 +1,478 @@
+"use client";
+
+import { useEffect, useRef, useState, useCallback } from "react";
+import Hls from "hls.js";
+import {
+  Play,
+  Pause,
+  Volume2,
+  VolumeX,
+  Maximize,
+  Minimize,
+  Loader2,
+  AlertTriangle,
+  RefreshCw,
+  Star,
+  Radio,
+  Tv,
+  Globe,
+  Server,
+} from "lucide-react";
+import type { Channel, StreamFormat, StreamMode } from "@/lib/iptv/types";
+
+interface VideoPlayerProps {
+  channel: Channel | null;
+  streamUrl: string | null;
+  streamMode: StreamMode;
+  streamFormat: StreamFormat;
+  isFavorite: boolean;
+  onToggleFavorite: () => void;
+  onChangeStreamMode: (mode: StreamMode) => void;
+  onChangeStreamFormat: (format: StreamFormat) => void;
+}
+
+export function VideoPlayer({
+  channel,
+  streamUrl,
+  streamMode,
+  streamFormat,
+  isFavorite,
+  onToggleFavorite,
+  onChangeStreamMode,
+  onChangeStreamFormat,
+}: VideoPlayerProps) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [isBuffering, setIsBuffering] = useState(false);
+  const [isMuted, setIsMuted] = useState(false);
+  const [volume, setVolume] = useState(0.85);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
+
+  const handleRetry = useCallback(() => {
+    setError(null);
+    setReloadKey((k) => k + 1);
+  }, []);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || !streamUrl || !channel) return;
+
+    let hls: Hls | null = null;
+    let mpegtsPlayer: {
+      attachMediaElement: (el: HTMLMediaElement) => void;
+      load: () => void;
+      play: () => Promise<void> | void;
+      destroy: () => void;
+      on: (event: string, cb: (...args: unknown[]) => void) => void;
+    } | null = null;
+    let cancelled = false;
+
+    setError(null);
+    setIsBuffering(true);
+    setIsPlaying(false);
+
+    const startPlayback = async () => {
+      try {
+        if (streamFormat === "ts") {
+          const mpegtsModule = await import("mpegts.js");
+          const mpegts = mpegtsModule.default;
+
+          if (cancelled) return;
+
+          if (!mpegts.isSupported()) {
+            setError(
+              "La lecture MPEG-TS (.ts) n'est pas supportée par ce navigateur. Essayez le format HLS (.m3u8)."
+            );
+            setIsBuffering(false);
+            return;
+          }
+
+          mpegtsPlayer = mpegts.createPlayer(
+            {
+              type: "mpegts",
+              isLive: true,
+              url: streamUrl,
+            },
+            {
+              enableWorker: true,
+              liveBufferLatencyChasing: true,
+            }
+          );
+
+          mpegtsPlayer.attachMediaElement(video);
+          mpegtsPlayer.on(mpegts.Events.ERROR, () => {
+            if (!cancelled) {
+              setError(
+                "Impossible de lire le flux MPEG-TS. Le serveur ne répond pas ou bloque le format."
+              );
+              setIsBuffering(false);
+            }
+          });
+          mpegtsPlayer.load();
+          await Promise.resolve(mpegtsPlayer.play()).catch(() => {});
+          return;
+        }
+
+        // HLS (.m3u8)
+        if (Hls.isSupported()) {
+          hls = new Hls({
+            enableWorker: true,
+            lowLatencyMode: true,
+            backBufferLength: 30,
+          });
+
+          hls.loadSource(streamUrl);
+          hls.attachMedia(video);
+
+          hls.on(Hls.Events.MANIFEST_PARSED, () => {
+            if (!cancelled) {
+              video.play().catch(() => {});
+            }
+          });
+
+          hls.on(Hls.Events.ERROR, (_event, data) => {
+            if (!data.fatal || cancelled) return;
+
+            switch (data.type) {
+              case Hls.ErrorTypes.NETWORK_ERROR:
+                setError(
+                  streamMode === "direct"
+                    ? "Erreur réseau (CORS ou Mixed Content HTTP/HTTPS). Essayez de passer en mode Proxy API."
+                    : "Le flux ne répond pas ou a expiré via le proxy."
+                );
+                break;
+              case Hls.ErrorTypes.MEDIA_ERROR:
+                hls?.recoverMediaError();
+                return;
+              default:
+                setError("Format de flux non supporté ou flux corrompu.");
+                break;
+            }
+            setIsBuffering(false);
+          });
+        } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
+          // Native HLS (Safari / iOS)
+          video.src = streamUrl;
+          video.play().catch(() => {});
+        } else {
+          setError("Votre navigateur ne supporte pas la lecture HLS.");
+          setIsBuffering(false);
+        }
+      } catch {
+        if (!cancelled) {
+          setError("Erreur lors de l'initialisation du lecteur vidéo.");
+          setIsBuffering(false);
+        }
+      }
+    };
+
+    startPlayback();
+
+    return () => {
+      cancelled = true;
+      if (hls) {
+        hls.destroy();
+      }
+      if (mpegtsPlayer) {
+        try {
+          mpegtsPlayer.destroy();
+        } catch {
+          // Ignore cleanup errors
+        }
+      }
+      video.removeAttribute("src");
+      video.load();
+    };
+  }, [streamUrl, channel, streamFormat, streamMode, reloadKey]);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    video.volume = isMuted ? 0 : volume;
+  }, [volume, isMuted]);
+
+  useEffect(() => {
+    const handleFsChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+    };
+    document.addEventListener("fullscreenchange", handleFsChange);
+    return () =>
+      document.removeEventListener("fullscreenchange", handleFsChange);
+  }, []);
+
+  const togglePlay = () => {
+    const video = videoRef.current;
+    if (!video) return;
+    if (video.paused) {
+      video.play().catch(() => {});
+    } else {
+      video.pause();
+    }
+  };
+
+  const toggleMute = () => {
+    setIsMuted((prev) => !prev);
+  };
+
+  const toggleFullscreen = async () => {
+    const container = containerRef.current;
+    if (!container) return;
+    if (!document.fullscreenElement) {
+      await container.requestFullscreen().catch(() => {});
+    } else {
+      await document.exitFullscreen().catch(() => {});
+    }
+  };
+
+  if (!channel) {
+    return (
+      <div className="flex h-full min-h-[360px] flex-col items-center justify-center rounded-2xl border border-zinc-800/80 bg-zinc-900/40 p-8 text-center">
+        <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-zinc-800/80 text-zinc-400">
+          <Tv className="h-8 w-8" />
+        </div>
+        <h2 className="text-lg font-semibold text-zinc-200">
+          Sélectionnez une chaîne
+        </h2>
+        <p className="mt-1.5 max-w-sm text-sm text-zinc-500">
+          Choisissez une catégorie puis cliquez sur une chaîne dans la liste
+          pour démarrer la lecture en direct.
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex h-full flex-col gap-3">
+      {/* Video Container */}
+      <div
+        ref={containerRef}
+        className="group relative flex aspect-video w-full flex-1 items-center justify-center overflow-hidden rounded-2xl border border-zinc-800/80 bg-black shadow-2xl"
+      >
+        <video
+          ref={videoRef}
+          playsInline
+          onClick={togglePlay}
+          onPlay={() => {
+            setIsPlaying(true);
+            setIsBuffering(false);
+          }}
+          onPause={() => setIsPlaying(false)}
+          onWaiting={() => setIsBuffering(true)}
+          onPlaying={() => {
+            setIsBuffering(false);
+            setError(null);
+          }}
+          onCanPlay={() => setIsBuffering(false)}
+          onError={() => {
+            if (!error) {
+              setError("Erreur de lecture vidéo sur ce flux.");
+              setIsBuffering(false);
+            }
+          }}
+          className="h-full w-full cursor-pointer object-contain"
+        />
+
+        {/* Top overlay bar */}
+        <div className="pointer-events-none absolute inset-x-0 top-0 flex items-center justify-between bg-gradient-to-b from-black/80 via-black/40 to-transparent p-4 opacity-100 transition-opacity duration-200 sm:opacity-0 sm:group-hover:opacity-100">
+          <div className="flex items-center gap-3">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-red-600/90 px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wider text-white">
+              <Radio className="h-3 w-3 animate-pulse" />
+              Direct
+            </span>
+            <h3 className="truncate text-sm font-semibold text-white sm:text-base">
+              {channel.name}
+            </h3>
+          </div>
+
+          <button
+            type="button"
+            onClick={onToggleFavorite}
+            className="pointer-events-auto rounded-lg bg-zinc-900/70 p-2 text-zinc-300 backdrop-blur transition hover:bg-zinc-800 hover:text-amber-400"
+            title={isFavorite ? "Retirer des favoris" : "Ajouter aux favoris"}
+          >
+            <Star
+              className={`h-4 w-4 ${
+                isFavorite ? "fill-amber-400 text-amber-400" : ""
+              }`}
+            />
+          </button>
+        </div>
+
+        {/* Buffering indicator */}
+        {isBuffering && !error && (
+          <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center bg-black/40 backdrop-blur-[1px]">
+            <Loader2 className="h-10 w-10 animate-spin text-indigo-400" />
+            <span className="mt-2.5 text-xs font-medium text-zinc-300">
+              Chargement du flux...
+            </span>
+          </div>
+        )}
+
+        {/* Error overlay */}
+        {error && (
+          <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-zinc-950/90 p-6 text-center backdrop-blur-sm">
+            <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-red-500/15 text-red-400">
+              <AlertTriangle className="h-6 w-6" />
+            </div>
+            <p className="max-w-md text-sm font-medium text-zinc-200">
+              {error}
+            </p>
+            <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+              <button
+                type="button"
+                onClick={handleRetry}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-indigo-500"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                Réessayer
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  onChangeStreamMode(
+                    streamMode === "proxy" ? "direct" : "proxy"
+                  )
+                }
+                className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-800 px-4 py-2 text-xs font-medium text-zinc-200 transition hover:bg-zinc-700"
+              >
+                Basculer en mode{" "}
+                {streamMode === "proxy" ? "Direct" : "Proxy API"}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Bottom controls bar */}
+        <div className="absolute inset-x-0 bottom-0 flex items-center justify-between gap-4 bg-gradient-to-t from-black/90 via-black/50 to-transparent px-4 py-3 opacity-100 transition-opacity duration-200 sm:opacity-0 sm:group-hover:opacity-100">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={togglePlay}
+              className="flex h-9 w-9 items-center justify-center rounded-lg bg-white/10 text-white backdrop-blur transition hover:bg-white/20"
+              aria-label={isPlaying ? "Pause" : "Lecture"}
+            >
+              {isPlaying ? (
+                <Pause className="h-4 w-4" />
+              ) : (
+                <Play className="h-4 w-4 translate-x-0.5" />
+              )}
+            </button>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={toggleMute}
+                className="flex h-8 w-8 items-center justify-center rounded-lg text-zinc-300 transition hover:bg-white/10 hover:text-white"
+                aria-label={isMuted ? "Activer le son" : "Couper le son"}
+              >
+                {isMuted || volume === 0 ? (
+                  <VolumeX className="h-4 w-4" />
+                ) : (
+                  <Volume2 className="h-4 w-4" />
+                )}
+              </button>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.05}
+                value={isMuted ? 0 : volume}
+                onChange={(e) => {
+                  const val = Number(e.target.value);
+                  setVolume(val);
+                  if (val > 0 && isMuted) setIsMuted(false);
+                }}
+                className="h-1.5 w-20 cursor-pointer accent-indigo-500"
+                aria-label="Volume"
+              />
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={toggleFullscreen}
+            className="flex h-8 w-8 items-center justify-center rounded-lg text-zinc-300 transition hover:bg-white/10 hover:text-white"
+            aria-label={isFullscreen ? "Quitter le plein écran" : "Plein écran"}
+          >
+            {isFullscreen ? (
+              <Minimize className="h-4 w-4" />
+            ) : (
+              <Maximize className="h-4 w-4" />
+            )}
+          </button>
+        </div>
+      </div>
+
+      {/* Stream options bar (Direct vs Proxy & Format) */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-800/80 bg-zinc-900/60 px-4 py-2.5 text-xs">
+        <div className="flex items-center gap-2 text-zinc-400">
+          <span className="font-medium text-zinc-200">{channel.name}</span>
+          <span className="text-zinc-600">•</span>
+          <span>ID #{channel.id}</span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Stream Mode Toggle */}
+          <div className="flex items-center rounded-lg border border-zinc-800 bg-zinc-950 p-0.5">
+            <button
+              type="button"
+              onClick={() => onChangeStreamMode("proxy")}
+              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 font-medium transition ${
+                streamMode === "proxy"
+                  ? "bg-indigo-600 text-white"
+                  : "text-zinc-400 hover:text-zinc-200"
+              }`}
+              title="Relayer le flux via /api/stream (évite CORS et Mixed Content)"
+            >
+              <Server className="h-3 w-3" />
+              Proxy API
+            </button>
+            <button
+              type="button"
+              onClick={() => onChangeStreamMode("direct")}
+              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 font-medium transition ${
+                streamMode === "direct"
+                  ? "bg-indigo-600 text-white"
+                  : "text-zinc-400 hover:text-zinc-200"
+              }`}
+              title="Lecture directe depuis le navigateur (économise la bande passante Vercel)"
+            >
+              <Globe className="h-3 w-3" />
+              Direct
+            </button>
+          </div>
+
+          {/* Stream Format Toggle */}
+          <div className="flex items-center rounded-lg border border-zinc-800 bg-zinc-950 p-0.5">
+            <button
+              type="button"
+              onClick={() => onChangeStreamFormat("m3u8")}
+              className={`rounded-md px-2.5 py-1 font-medium transition ${
+                streamFormat === "m3u8"
+                  ? "bg-zinc-800 text-white"
+                  : "text-zinc-400 hover:text-zinc-200"
+              }`}
+            >
+              HLS (.m3u8)
+            </button>
+            <button
+              type="button"
+              onClick={() => onChangeStreamFormat("ts")}
+              className={`rounded-md px-2.5 py-1 font-medium transition ${
+                streamFormat === "ts"
+                  ? "bg-zinc-800 text-white"
+                  : "text-zinc-400 hover:text-zinc-200"
+              }`}
+            >
+              MPEG-TS (.ts)
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
