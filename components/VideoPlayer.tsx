@@ -97,8 +97,21 @@ function isUnsupportedBrowserAudioCodec(codec?: string | null): boolean {
   );
 }
 
+function formatDurationSec(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return "00:00";
+  const hrs = Math.floor(seconds / 3600);
+  const mins = Math.floor((seconds % 3600) / 60);
+  const secs = Math.floor(seconds % 60);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return hrs > 0 ? `${hrs}:${pad(mins)}:${pad(secs)}` : `${pad(mins)}:${pad(secs)}`;
+}
+
 interface VideoPlayerProps {
   channel: Channel | null;
+  title?: string;
+  subtitle?: string;
+  isLive?: boolean;
+  isNativeVideo?: boolean;
   streamUrl: string | null;
   directUrl?: string | null;
   streamMode: StreamMode;
@@ -111,6 +124,10 @@ interface VideoPlayerProps {
 
 export function VideoPlayer({
   channel,
+  title,
+  subtitle,
+  isLive = true,
+  isNativeVideo = false,
   streamUrl,
   directUrl,
   streamMode,
@@ -132,6 +149,8 @@ export function VideoPlayer({
   const [errorCode, setErrorCode] = useState<number | null>(null);
   const [audioWarning, setAudioWarning] = useState<string | null>(null);
   const [copiedUrl, setCopiedUrl] = useState(false);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(0);
   const [stats, setStats] = useState<StreamStats>({
     width: 0,
     height: 0,
@@ -147,11 +166,12 @@ export function VideoPlayer({
     setReloadKey((k) => k + 1);
   }, []);
 
-  const channelId = channel?.id;
+  const displayTitle = title || channel?.name || "";
+  const hasMedia = Boolean(streamUrl && (channel?.id || title));
 
   useEffect(() => {
     const video = videoRef.current;
-    if (!video || !streamUrl || !channelId) return;
+    if (!video || !streamUrl || !hasMedia) return;
 
     let hls: Hls | null = null;
     let mpegtsPlayer: {
@@ -168,10 +188,18 @@ export function VideoPlayer({
     setAudioWarning(null);
     setIsBuffering(true);
     setIsPlaying(false);
+    setCurrentTime(0);
+    setDuration(0);
     setStats({ width: 0, height: 0, fps: null, bitrateMbps: null, codec: null });
 
     const startPlayback = async () => {
       try {
+        if (isNativeVideo) {
+          video.src = streamUrl;
+          video.play().catch(() => {});
+          return;
+        }
+
         if (streamFormat === "ts") {
           const mpegtsModule = await import("mpegts.js");
           const mpegts = mpegtsModule.default;
@@ -385,7 +413,7 @@ export function VideoPlayer({
       video.removeAttribute("src");
       video.load();
     };
-  }, [streamUrl, channelId, streamFormat, streamMode, reloadKey]);
+  }, [streamUrl, hasMedia, isNativeVideo, streamFormat, streamMode, reloadKey]);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -486,7 +514,7 @@ export function VideoPlayer({
     }
   };
 
-  if (!channel) {
+  if (!hasMedia) {
     return (
       <div className="flex h-full min-h-[360px] flex-col items-center justify-center rounded-2xl border border-zinc-800/80 bg-zinc-900/40 p-8 text-center">
         <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-zinc-800/80 text-zinc-400">
@@ -525,6 +553,13 @@ export function VideoPlayer({
             setError(null);
           }}
           onCanPlay={() => setIsBuffering(false)}
+          onTimeUpdate={() => setCurrentTime(videoRef.current?.currentTime ?? 0)}
+          onLoadedMetadata={() =>
+            setDuration(videoRef.current?.duration ?? 0)
+          }
+          onDurationChange={() =>
+            setDuration(videoRef.current?.duration ?? 0)
+          }
           onError={() => {
             if (!error) {
               setError("Erreur de lecture vidéo sur ce flux.");
@@ -537,13 +572,24 @@ export function VideoPlayer({
         {/* Top overlay bar */}
         <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between gap-3 bg-gradient-to-b from-black/85 via-black/40 to-transparent p-3.5 sm:p-4">
           <div className="flex min-w-0 items-center gap-2.5">
-            <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-red-600/90 px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wider text-white shadow-sm">
-              <Radio className="h-3 w-3 animate-pulse" />
-              Direct
+            <span
+              className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wider text-white shadow-sm ${
+                isLive ? "bg-red-600/90" : "bg-indigo-600/90"
+              }`}
+            >
+              <Radio className={`h-3 w-3 ${isLive ? "animate-pulse" : ""}`} />
+              {isLive ? "Direct" : "VOD / Replay"}
             </span>
-            <h3 className="truncate text-sm font-semibold text-white drop-shadow sm:text-base">
-              {channel.name}
-            </h3>
+            <div className="min-w-0">
+              <h3 className="truncate text-sm font-semibold text-white drop-shadow sm:text-base">
+                {displayTitle}
+              </h3>
+              {subtitle && (
+                <p className="truncate text-[11px] text-zinc-300/90">
+                  {subtitle}
+                </p>
+              )}
+            </div>
           </div>
 
           {/* Top-Right Telemetry HUD + Favorite */}
@@ -660,7 +706,31 @@ export function VideoPlayer({
         )}
 
         {/* Bottom controls bar */}
-        <div className="absolute inset-x-0 bottom-0 flex items-center justify-between gap-4 bg-gradient-to-t from-black/90 via-black/50 to-transparent px-4 py-3 opacity-100 transition-opacity duration-200 sm:opacity-0 sm:group-hover:opacity-100">
+        <div className="absolute inset-x-0 bottom-0 flex flex-col gap-2 bg-gradient-to-t from-black/95 via-black/60 to-transparent px-4 py-3 opacity-100 transition-opacity duration-200 sm:opacity-0 sm:group-hover:opacity-100">
+          {!isLive && duration > 0 && Number.isFinite(duration) && (
+            <div className="flex items-center gap-2.5 text-[11px] font-mono text-zinc-300">
+              <span>{formatDurationSec(currentTime)}</span>
+              <input
+                type="range"
+                min={0}
+                max={duration}
+                step={1}
+                value={currentTime}
+                onChange={(e) => {
+                  const val = Number(e.target.value);
+                  if (videoRef.current) {
+                    videoRef.current.currentTime = val;
+                  }
+                  setCurrentTime(val);
+                }}
+                className="h-1.5 flex-1 cursor-pointer accent-indigo-500"
+                aria-label="Progression"
+              />
+              <span>{formatDurationSec(duration)}</span>
+            </div>
+          )}
+
+          <div className="flex items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <button
               type="button"
@@ -717,6 +787,7 @@ export function VideoPlayer({
               <Maximize className="h-4 w-4" />
             )}
           </button>
+          </div>
         </div>
       </div>
 
@@ -746,9 +817,13 @@ export function VideoPlayer({
       {/* Stream options bar (Direct vs Proxy & Format) */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-800/80 bg-zinc-900/60 px-4 py-2.5 text-xs">
         <div className="flex items-center gap-2 text-zinc-400">
-          <span className="font-medium text-zinc-200">{channel.name}</span>
-          <span className="text-zinc-600">•</span>
-          <span>ID #{channel.id}</span>
+          <span className="font-medium text-zinc-200">{displayTitle}</span>
+          {channel?.id && (
+            <>
+              <span className="text-zinc-600">•</span>
+              <span>ID #{channel.id}</span>
+            </>
+          )}
           {directUrl && (
             <button
               type="button"

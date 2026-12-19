@@ -2,6 +2,7 @@ export type ProviderType = "xtream" | "m3u" | "stalker";
 
 export type StreamMode = "direct" | "proxy";
 export type StreamFormat = "m3u8" | "ts";
+export type AppTab = "live" | "vod" | "series" | "epg" | "replay";
 
 export interface XtreamCredentials {
   provider: "xtream";
@@ -39,6 +40,75 @@ export interface Channel {
   epgChannelId?: string;
   categoryId: string;
   streamType: string;
+  tvArchive?: boolean;
+  tvArchiveDuration?: number;
+}
+
+export interface VodItem {
+  id: string;
+  name: string;
+  streamIcon?: string;
+  rating?: string;
+  categoryId: string;
+  containerExtension: string;
+  added?: string;
+}
+
+export interface VodDetails {
+  id: string;
+  name: string;
+  plot?: string;
+  cast?: string;
+  director?: string;
+  genre?: string;
+  releaseDate?: string;
+  duration?: string;
+  rating?: string;
+  backdrop?: string;
+  cover?: string;
+  containerExtension: string;
+}
+
+export interface SeriesItem {
+  id: string;
+  name: string;
+  cover?: string;
+  plot?: string;
+  cast?: string;
+  director?: string;
+  genre?: string;
+  releaseDate?: string;
+  rating?: string;
+  categoryId: string;
+}
+
+export interface SeriesEpisode {
+  id: string;
+  episodeNum: number;
+  seasonNum: number;
+  title: string;
+  containerExtension: string;
+  duration?: string;
+  plot?: string;
+  cover?: string;
+}
+
+export interface SeriesDetails {
+  info: SeriesItem;
+  seasons: { seasonNumber: number; name: string; episodeCount: number }[];
+  episodesBySeason: Record<number, SeriesEpisode[]>;
+}
+
+export interface EpgProgram {
+  id: string;
+  title: string;
+  description?: string;
+  startTimestamp: number;
+  stopTimestamp: number;
+  startFormatted: string;
+  stopFormatted: string;
+  nowPlaying: boolean;
+  hasArchive: boolean;
 }
 
 /**
@@ -53,6 +123,36 @@ export interface IPTVProvider {
   getLiveChannels(categoryId?: string): Promise<Channel[]>;
   buildStreamUrl(
     streamId: string,
+    format?: StreamFormat,
+    mode?: StreamMode
+  ): string;
+
+  // VOD (Films)
+  getVodCategories(): Promise<Category[]>;
+  getVodStreams(categoryId?: string): Promise<VodItem[]>;
+  getVodInfo(vodId: string): Promise<VodDetails>;
+  buildVodUrl(
+    vodId: string,
+    containerExtension?: string,
+    mode?: StreamMode
+  ): string;
+
+  // Series
+  getSeriesCategories(): Promise<Category[]>;
+  getSeries(categoryId?: string): Promise<SeriesItem[]>;
+  getSeriesInfo(seriesId: string): Promise<SeriesDetails>;
+  buildSeriesEpisodeUrl(
+    episodeId: string,
+    containerExtension?: string,
+    mode?: StreamMode
+  ): string;
+
+  // EPG & Replay (Catchup)
+  getChannelEpg(streamId: string): Promise<EpgProgram[]>;
+  buildCatchupUrl(
+    streamId: string,
+    startTimestamp: number,
+    durationMinutes: number,
     format?: StreamFormat,
     mode?: StreamMode
   ): string;

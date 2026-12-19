@@ -5,12 +5,29 @@ import { persist } from "zustand/middleware";
 import { createIPTVProvider } from "@/lib/iptv/provider-factory";
 import type {
   AccountInfo,
+  AppTab,
   Category,
   Channel,
+  SeriesItem,
   StreamFormat,
   StreamMode,
+  VodItem,
   XtreamCredentials,
 } from "@/lib/iptv/types";
+
+export interface PlaybackItem {
+  kind: "live" | "vod" | "series" | "replay";
+  id: string;
+  title: string;
+  subtitle?: string;
+  isLive: boolean;
+  containerExtension?: string;
+  replayMeta?: {
+    streamId: string;
+    startTimestamp: number;
+    durationMinutes: number;
+  };
+}
 
 interface IPTVState {
   // Persisted state
@@ -21,24 +38,50 @@ interface IPTVState {
   streamFormat: StreamFormat;
 
   // Session state
+  activeTab: AppTab;
   accountInfo: AccountInfo | null;
+
+  // Live TV
   categories: Category[];
   channels: Channel[];
   selectedCategoryId: string;
   selectedChannel: Channel | null;
+
+  // VOD (Films)
+  vodCategories: Category[];
+  vodItems: VodItem[];
+  selectedVodCategoryId: string;
+  vodLoaded: boolean;
+  isLoadingVod: boolean;
+
+  // Series
+  seriesCategories: Category[];
+  seriesItems: SeriesItem[];
+  selectedSeriesCategoryId: string;
+  seriesLoaded: boolean;
+  isLoadingSeries: boolean;
+
+  // Active playback (VOD / Series / Replay)
+  activePlayback: PlaybackItem | null;
+
   searchQuery: string;
   isLoading: boolean;
-  isLoadingChannels: boolean;
   error: string | null;
   hasHydrated: boolean;
 
   // Actions
   setHasHydrated: (value: boolean) => void;
+  setActiveTab: (tab: AppTab) => void;
   login: (credentials: XtreamCredentials, remember: boolean) => Promise<void>;
   restoreSession: () => Promise<void>;
   logout: () => void;
   selectCategory: (categoryId: string) => void;
   selectChannel: (channel: Channel | null) => void;
+  selectVodCategory: (categoryId: string) => void;
+  selectSeriesCategory: (categoryId: string) => void;
+  loadVod: () => Promise<void>;
+  loadSeries: () => Promise<void>;
+  setActivePlayback: (item: PlaybackItem | null) => void;
   toggleFavorite: (channelId: string) => void;
   setSearchQuery: (query: string) => void;
   setStreamMode: (mode: StreamMode) => void;
@@ -55,18 +98,44 @@ export const useIPTVStore = create<IPTVState>()(
       streamMode: "proxy",
       streamFormat: "m3u8",
 
+      activeTab: "live",
       accountInfo: null,
+
       categories: [],
       channels: [],
       selectedCategoryId: "all",
       selectedChannel: null,
+
+      vodCategories: [],
+      vodItems: [],
+      selectedVodCategoryId: "all",
+      vodLoaded: false,
+      isLoadingVod: false,
+
+      seriesCategories: [],
+      seriesItems: [],
+      selectedSeriesCategoryId: "all",
+      seriesLoaded: false,
+      isLoadingSeries: false,
+
+      activePlayback: null,
+
       searchQuery: "",
       isLoading: false,
-      isLoadingChannels: false,
       error: null,
       hasHydrated: false,
 
       setHasHydrated: (value) => set({ hasHydrated: value }),
+
+      setActiveTab: (tab) => {
+        set({ activeTab: tab, searchQuery: "" });
+        if (tab === "vod" && !get().vodLoaded) {
+          get().loadVod();
+        }
+        if (tab === "series" && !get().seriesLoaded) {
+          get().loadSeries();
+        }
+      },
 
       login: async (credentials, remember) => {
         set({ isLoading: true, error: null });
@@ -86,6 +155,14 @@ export const useIPTVStore = create<IPTVState>()(
             channels,
             selectedCategoryId: "all",
             selectedChannel: null,
+            vodCategories: [],
+            vodItems: [],
+            vodLoaded: false,
+            seriesCategories: [],
+            seriesItems: [],
+            seriesLoaded: false,
+            activePlayback: null,
+            activeTab: "live",
             searchQuery: "",
             isLoading: false,
             error: null,
@@ -139,18 +216,85 @@ export const useIPTVStore = create<IPTVState>()(
           channels: [],
           selectedCategoryId: "all",
           selectedChannel: null,
+          vodCategories: [],
+          vodItems: [],
+          vodLoaded: false,
+          seriesCategories: [],
+          seriesItems: [],
+          seriesLoaded: false,
+          activePlayback: null,
+          activeTab: "live",
           searchQuery: "",
           error: null,
         });
       },
 
-      selectCategory: (categoryId) => {
-        set({ selectedCategoryId: categoryId });
+      selectCategory: (categoryId) => set({ selectedCategoryId: categoryId }),
+
+      selectChannel: (channel) =>
+        set({
+          selectedChannel: channel,
+          activePlayback: channel
+            ? {
+                kind: "live",
+                id: channel.id,
+                title: channel.name,
+                isLive: true,
+              }
+            : null,
+        }),
+
+      selectVodCategory: (categoryId) =>
+        set({ selectedVodCategoryId: categoryId }),
+
+      selectSeriesCategory: (categoryId) =>
+        set({ selectedSeriesCategoryId: categoryId }),
+
+      loadVod: async () => {
+        const { credentials, isLoadingVod, vodLoaded } = get();
+        if (!credentials || isLoadingVod || vodLoaded) return;
+
+        set({ isLoadingVod: true });
+        try {
+          const provider = createIPTVProvider(credentials);
+          const [vodCategories, vodItems] = await Promise.all([
+            provider.getVodCategories(),
+            provider.getVodStreams(),
+          ]);
+          set({
+            vodCategories,
+            vodItems,
+            vodLoaded: true,
+            isLoadingVod: false,
+          });
+        } catch {
+          set({ isLoadingVod: false });
+        }
       },
 
-      selectChannel: (channel) => {
-        set({ selectedChannel: channel });
+      loadSeries: async () => {
+        const { credentials, isLoadingSeries, seriesLoaded } = get();
+        if (!credentials || isLoadingSeries || seriesLoaded) return;
+
+        set({ isLoadingSeries: true });
+        try {
+          const provider = createIPTVProvider(credentials);
+          const [seriesCategories, seriesItems] = await Promise.all([
+            provider.getSeriesCategories(),
+            provider.getSeries(),
+          ]);
+          set({
+            seriesCategories,
+            seriesItems,
+            seriesLoaded: true,
+            isLoadingSeries: false,
+          });
+        } catch {
+          set({ isLoadingSeries: false });
+        }
       },
+
+      setActivePlayback: (item) => set({ activePlayback: item }),
 
       toggleFavorite: (channelId) => {
         set((state) => {
