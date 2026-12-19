@@ -60,12 +60,7 @@ function parseBaseAndCandidates(rawUrl: string, explicitPath?: string): {
 
   // Detect priority order based on URL path
   if (pathLower.endsWith(".php")) {
-    const rest = [
-      "/server/load.php",
-      "/portal.php",
-      "/c/portal.php",
-    ].filter((p) => p !== parsed.pathname);
-    return { baseHost, candidates: [parsed.pathname, ...rest] };
+    return { baseHost, candidates: [parsed.pathname] };
   }
 
   if (pathLower.includes("/c")) {
@@ -152,20 +147,47 @@ async function fetchStalkerEndpoint(
     headers["X-Serial-Number"] = crypto.snCut;
   }
 
-  const upstream = await fetch(url.toString(), {
-    method: "GET",
-    headers,
-    signal: AbortSignal.timeout(15000),
-    cache: "no-store",
-  });
+  let currentUrl = url.toString();
+  let upstream: Response | null = null;
+
+  for (let hop = 0; hop < 3; hop++) {
+    upstream = await fetch(currentUrl, {
+      method: "GET",
+      headers,
+      redirect: "manual",
+      signal: AbortSignal.timeout(8000),
+      cache: "no-store",
+    });
+
+    if (
+      upstream.status >= 300 &&
+      upstream.status < 400 &&
+      upstream.headers.get("location")
+    ) {
+      const nextLoc = upstream.headers.get("location")!;
+      currentUrl = new URL(nextLoc, currentUrl).toString();
+      continue;
+    }
+    break;
+  }
+
+  if (!upstream) {
+    throw new Error("Aucune réponse du portail Stalker.");
+  }
 
   if (!upstream.ok) {
     throw new Error(`HTTP ${upstream.status}`);
   }
 
   const text = await upstream.text();
-  const parsed = JSON.parse(text);
-  return { parsed, portalPath };
+  try {
+    const parsed = JSON.parse(text);
+    return { parsed, portalPath };
+  } catch {
+    throw new Error(
+      `Réponse invalide (non-JSON) reçue depuis ${portalPath} (HTTP ${upstream.status}).`
+    );
+  }
 }
 
 export async function POST(request: NextRequest) {
@@ -210,44 +232,50 @@ export async function POST(request: NextRequest) {
     }
 
     const crypto = calculateMagCrypto(mac);
+    const hostsToTry = [baseHost];
+    if (baseHost.startsWith("http://")) {
+      hostsToTry.push(baseHost.replace(/^http:\/\//i, "https://"));
+    }
+
     let lastError: string | null = null;
 
-    for (const candidatePath of candidates) {
-      try {
-        const result = await fetchStalkerEndpoint(
-          baseHost,
-          candidatePath,
-          mac,
-          crypto,
-          type,
-          action,
-          token,
-          params
-        );
-        return NextResponse.json(
-          {
-            ...result.parsed,
-            _portalPath: result.portalPath,
-          },
-          {
-            status: 200,
-            headers: { "Cache-Control": "no-store" },
-          }
-        );
-      } catch (err) {
-        lastError =
-          err instanceof Error ? err.message : "Erreur portail Stalker";
+    for (const host of hostsToTry) {
+      for (const candidatePath of candidates) {
+        try {
+          const result = await fetchStalkerEndpoint(
+            host,
+            candidatePath,
+            mac,
+            crypto,
+            type,
+            action,
+            token,
+            params
+          );
+          return NextResponse.json(
+            {
+              ...result.parsed,
+              _portalPath: result.portalPath,
+            },
+            {
+              status: 200,
+              headers: { "Cache-Control": "no-store" },
+            }
+          );
+        } catch (err) {
+          lastError =
+            err instanceof Error ? err.message : "Erreur portail Stalker";
+        }
       }
     }
 
-    return NextResponse.json(
-      {
-        error:
-          lastError ||
-          "Impossible de joindre le portail Stalker (/server/load.php ou /portal.php).",
-      },
-      { status: 502 }
-    );
+    const friendlyError =
+      lastError === "HTTP 520"
+        ? `HTTP 520 (Cloudflare / Origine) : le serveur ${baseHost} a coupé la connexion depuis Vercel. Beaucoup de portails Stalker bloquent les IP datacenter (Vercel/AWS) — testez en local (npm run dev) ou utilisez un proxy résidentiel.`
+        : lastError ||
+          "Impossible de joindre le portail Stalker (/server/load.php ou /portal.php).";
+
+    return NextResponse.json({ error: friendlyError }, { status: 502 });
   } catch (err) {
     const isTimeout =
       err instanceof Error &&
