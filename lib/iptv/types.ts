@@ -11,7 +11,13 @@ export interface XtreamCredentials {
   password: string;
 }
 
-export type ProviderCredentials = XtreamCredentials;
+export interface StalkerCredentials {
+  provider: "stalker";
+  serverUrl: string;
+  macAddress: string;
+}
+
+export type ProviderCredentials = XtreamCredentials | StalkerCredentials;
 
 export interface AccountInfo {
   username: string;
@@ -42,6 +48,7 @@ export interface Channel {
   streamType: string;
   tvArchive?: boolean;
   tvArchiveDuration?: number;
+  cmd?: string;
 }
 
 export interface VodItem {
@@ -52,6 +59,7 @@ export interface VodItem {
   categoryId: string;
   containerExtension: string;
   added?: string;
+  cmd?: string;
 }
 
 export interface VodDetails {
@@ -67,6 +75,7 @@ export interface VodDetails {
   backdrop?: string;
   cover?: string;
   containerExtension: string;
+  cmd?: string;
 }
 
 export interface SeriesItem {
@@ -91,6 +100,7 @@ export interface SeriesEpisode {
   duration?: string;
   plot?: string;
   cover?: string;
+  cmd?: string;
 }
 
 export interface SeriesDetails {
@@ -126,6 +136,12 @@ export interface IPTVProvider {
     format?: StreamFormat,
     mode?: StreamMode
   ): string;
+  resolveStreamUrl?(
+    kind: "live" | "vod" | "series",
+    cmdOrId: string,
+    mode?: StreamMode,
+    extra?: { format?: StreamFormat; containerExtension?: string; seriesNum?: number }
+  ): Promise<string>;
 
   // VOD (Films)
   getVodCategories(): Promise<Category[]>;

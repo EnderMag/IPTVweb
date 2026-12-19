@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Tv,
   Film,
@@ -75,6 +75,21 @@ export function Dashboard() {
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
+  const provider = useMemo(
+    () => (credentials ? createIPTVProvider(credentials) : null),
+    [credentials]
+  );
+
+  const [stalkerLiveUrls, setStalkerLiveUrls] = useState<{
+    url: string | null;
+    directUrl: string | null;
+  }>({ url: null, directUrl: null });
+
+  const [stalkerOverlayUrls, setStalkerOverlayUrls] = useState<{
+    url: string | null;
+    directUrl: string | null;
+  }>({ url: null, directUrl: null });
+
   const filteredChannels = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
 
@@ -95,12 +110,45 @@ export function Dashboard() {
     });
   }, [channels, favorites, selectedCategoryId, searchQuery]);
 
-  // Live TV stream URLs
+  // Resolve Live TV stream URLs (sync for Xtream, async create_link for Stalker)
+  useEffect(() => {
+    if (!provider || !selectedChannel || !provider.resolveStreamUrl) {
+      setStalkerLiveUrls({ url: null, directUrl: null });
+      return;
+    }
+
+    let cancelled = false;
+    const cmd = selectedChannel.cmd || selectedChannel.id;
+
+    provider
+      .resolveStreamUrl("live", cmd, "direct", { format: streamFormat })
+      .then((directUrl) => {
+        if (cancelled) return;
+        const proxied =
+          streamMode === "direct"
+            ? directUrl
+            : `/api/stream?url=${encodeURIComponent(directUrl)}`;
+        setStalkerLiveUrls({ url: proxied, directUrl });
+      })
+      .catch(() => {
+        if (!cancelled) setStalkerLiveUrls({ url: null, directUrl: null });
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [provider, selectedChannel, streamFormat, streamMode]);
+
   const { streamUrl, directStreamUrl } = useMemo(() => {
-    if (!credentials || !selectedChannel) {
+    if (!provider || !selectedChannel) {
       return { streamUrl: null, directStreamUrl: null };
     }
-    const provider = createIPTVProvider(credentials);
+    if (provider.resolveStreamUrl) {
+      return {
+        streamUrl: stalkerLiveUrls.url,
+        directStreamUrl: stalkerLiveUrls.directUrl,
+      };
+    }
     return {
       streamUrl: provider.buildStreamUrl(
         selectedChannel.id,
@@ -113,15 +161,60 @@ export function Dashboard() {
         "direct"
       ),
     };
-  }, [credentials, selectedChannel, streamFormat, streamMode]);
+  }, [provider, selectedChannel, streamFormat, streamMode, stalkerLiveUrls]);
 
-  // Overlay playback URLs (VOD / Series / Replay)
+  // Resolve Overlay playback URLs (VOD / Series / Replay)
+  useEffect(() => {
+    if (
+      !provider ||
+      !activePlayback ||
+      activePlayback.kind === "live" ||
+      !provider.resolveStreamUrl
+    ) {
+      setStalkerOverlayUrls({ url: null, directUrl: null });
+      return;
+    }
+
+    let cancelled = false;
+    const kind = activePlayback.kind === "replay" ? "live" : activePlayback.kind;
+    const cmd = activePlayback.cmd || activePlayback.id;
+
+    provider
+      .resolveStreamUrl(kind, cmd, "direct", {
+        containerExtension: activePlayback.containerExtension,
+        seriesNum: activePlayback.seriesNum,
+      })
+      .then((directUrl) => {
+        if (cancelled) return;
+        const proxied =
+          streamMode === "direct"
+            ? directUrl
+            : `/api/stream?url=${encodeURIComponent(directUrl)}`;
+        setStalkerOverlayUrls({ url: proxied, directUrl });
+      })
+      .catch(() => {
+        if (!cancelled) setStalkerOverlayUrls({ url: null, directUrl: null });
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [provider, activePlayback, streamMode]);
+
   const overlayPlaybackUrls = useMemo(() => {
-    if (!credentials || !activePlayback || activePlayback.kind === "live") {
+    if (!provider || !activePlayback || activePlayback.kind === "live") {
       return { url: null, directUrl: null, isNativeVideo: false };
     }
 
-    const provider = createIPTVProvider(credentials);
+    if (provider.resolveStreamUrl) {
+      const urlToCheck = stalkerOverlayUrls.directUrl || "";
+      const isHls = urlToCheck.toLowerCase().includes(".m3u8");
+      return {
+        url: stalkerOverlayUrls.url,
+        directUrl: stalkerOverlayUrls.directUrl,
+        isNativeVideo: Boolean(urlToCheck) && !isHls,
+      };
+    }
 
     if (activePlayback.kind === "vod") {
       const ext = activePlayback.containerExtension || "mp4";
@@ -168,11 +261,11 @@ export function Dashboard() {
     }
 
     return { url: null, directUrl: null, isNativeVideo: false };
-  }, [credentials, activePlayback, streamFormat, streamMode]);
+  }, [provider, activePlayback, streamFormat, streamMode, stalkerOverlayUrls]);
 
   const isStatusActive = accountInfo?.status?.toLowerCase() === "active";
   const showOverlayPlayer = Boolean(
-    activePlayback && activePlayback.kind !== "live" && overlayPlaybackUrls.url
+    activePlayback && activePlayback.kind !== "live"
   );
 
   return (

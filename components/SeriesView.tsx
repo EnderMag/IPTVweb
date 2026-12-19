@@ -82,6 +82,8 @@ export function SeriesView() {
       subtitle: ep.title,
       isLive: false,
       containerExtension: ep.containerExtension || "mp4",
+      cmd: ep.cmd,
+      seriesNum: ep.episodeNum,
     });
   };
 

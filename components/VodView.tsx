@@ -74,6 +74,7 @@ export function VodView() {
       isLive: false,
       containerExtension:
         details?.containerExtension || item.containerExtension || "mp4",
+      cmd: item.cmd,
     });
     setSelectedVod(null);
   };

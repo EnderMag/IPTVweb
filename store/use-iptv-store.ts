@@ -12,7 +12,7 @@ import type {
   StreamFormat,
   StreamMode,
   VodItem,
-  XtreamCredentials,
+  ProviderCredentials,
 } from "@/lib/iptv/types";
 
 export interface PlaybackItem {
@@ -22,6 +22,8 @@ export interface PlaybackItem {
   subtitle?: string;
   isLive: boolean;
   containerExtension?: string;
+  cmd?: string;
+  seriesNum?: number;
   replayMeta?: {
     streamId: string;
     startTimestamp: number;
@@ -31,7 +33,7 @@ export interface PlaybackItem {
 
 interface IPTVState {
   // Persisted state
-  credentials: XtreamCredentials | null;
+  credentials: ProviderCredentials | null;
   rememberCredentials: boolean;
   favorites: string[];
   streamMode: StreamMode;
@@ -74,7 +76,7 @@ interface IPTVState {
   // Actions
   setHasHydrated: (value: boolean) => void;
   setActiveTab: (tab: AppTab) => void;
-  login: (credentials: XtreamCredentials, remember: boolean) => Promise<void>;
+  login: (credentials: ProviderCredentials, remember: boolean) => Promise<void>;
   restoreSession: () => Promise<void>;
   logout: () => void;
   selectCategory: (categoryId: string) => void;
@@ -246,6 +248,7 @@ export const useIPTVStore = create<IPTVState>()(
                 id: channel.id,
                 title: channel.name,
                 isLive: true,
+                cmd: channel.cmd,
               }
             : null,
         }),
