@@ -237,7 +237,34 @@ export const useIPTVStore = create<IPTVState>()(
         });
       },
 
-      selectCategory: (categoryId) => set({ selectedCategoryId: categoryId }),
+      selectCategory: (categoryId) => {
+        set({ selectedCategoryId: categoryId });
+        const { credentials, channels } = get();
+        if (
+          credentials?.provider === "stalker" &&
+          categoryId !== "all" &&
+          categoryId !== "favorites"
+        ) {
+          const hasAny = channels.some((c) => c.categoryId === categoryId);
+          if (!hasAny) {
+            const provider = createIPTVProvider(credentials);
+            provider
+              .getLiveChannels(categoryId)
+              .then((fetched) => {
+                if (!fetched.length) return;
+                set((state) => {
+                  const existingIds = new Set(state.channels.map((c) => c.id));
+                  const merged = [
+                    ...state.channels,
+                    ...fetched.filter((c) => !existingIds.has(c.id)),
+                  ];
+                  return { channels: merged };
+                });
+              })
+              .catch(() => {});
+          }
+        }
+      },
 
       selectChannel: (channel) =>
         set({
@@ -253,11 +280,57 @@ export const useIPTVStore = create<IPTVState>()(
             : null,
         }),
 
-      selectVodCategory: (categoryId) =>
-        set({ selectedVodCategoryId: categoryId }),
+      selectVodCategory: (categoryId) => {
+        set({ selectedVodCategoryId: categoryId });
+        const { credentials, vodItems } = get();
+        if (credentials?.provider === "stalker" && categoryId !== "all") {
+          const hasAny = vodItems.some((v) => v.categoryId === categoryId);
+          if (!hasAny) {
+            set({ isLoadingVod: true });
+            const provider = createIPTVProvider(credentials);
+            provider
+              .getVodStreams(categoryId)
+              .then((fetched) => {
+                set((state) => {
+                  const existingIds = new Set(state.vodItems.map((v) => v.id));
+                  const merged = [
+                    ...state.vodItems,
+                    ...fetched.filter((v) => !existingIds.has(v.id)),
+                  ];
+                  return { vodItems: merged, isLoadingVod: false };
+                });
+              })
+              .catch(() => set({ isLoadingVod: false }));
+          }
+        }
+      },
 
-      selectSeriesCategory: (categoryId) =>
-        set({ selectedSeriesCategoryId: categoryId }),
+      selectSeriesCategory: (categoryId) => {
+        set({ selectedSeriesCategoryId: categoryId });
+        const { credentials, seriesItems } = get();
+        if (credentials?.provider === "stalker" && categoryId !== "all") {
+          const hasAny = seriesItems.some((s) => s.categoryId === categoryId);
+          if (!hasAny) {
+            set({ isLoadingSeries: true });
+            const provider = createIPTVProvider(credentials);
+            provider
+              .getSeries(categoryId)
+              .then((fetched) => {
+                set((state) => {
+                  const existingIds = new Set(
+                    state.seriesItems.map((s) => s.id)
+                  );
+                  const merged = [
+                    ...state.seriesItems,
+                    ...fetched.filter((s) => !existingIds.has(s.id)),
+                  ];
+                  return { seriesItems: merged, isLoadingSeries: false };
+                });
+              })
+              .catch(() => set({ isLoadingSeries: false }));
+          }
+        }
+      },
 
       loadVod: async () => {
         const { credentials, isLoadingVod, vodLoaded } = get();

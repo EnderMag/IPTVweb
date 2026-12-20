@@ -348,12 +348,13 @@ export class StalkerPortalProvider implements IPTVProvider {
 
   async getVodStreams(categoryId?: string): Promise<VodItem[]> {
     const items: VodItem[] = [];
-    for (let page = 1; page <= 3; page++) {
+    const targetCat = categoryId && categoryId !== "all" ? categoryId : "*";
+    for (let page = 1; page <= 10; page++) {
       const res = await this.request<StalkerOrderedList<StalkerVodRaw>>(
         "vod",
         "get_ordered_list",
         {
-          category: categoryId && categoryId !== "all" ? categoryId : "*",
+          category: targetCat,
           p: String(page),
           sortby: "added",
         }
@@ -362,12 +363,19 @@ export class StalkerPortalProvider implements IPTVProvider {
       if (data.length === 0) break;
 
       for (const v of data) {
+        const rawCat = String(v.category_id ?? "");
+        const resolvedCat =
+          rawCat && rawCat !== "0"
+            ? rawCat
+            : targetCat !== "*"
+            ? targetCat
+            : "";
         items.push({
           id: String(v.id),
           name: v.name || v.o_name || `Film ${v.id}`,
           streamIcon: v.screenshot_uri || undefined,
           rating: v.rating_imdb ? String(v.rating_imdb) : undefined,
-          categoryId: String(v.category_id ?? ""),
+          categoryId: resolvedCat,
           containerExtension: "mp4",
           added: v.added,
           cmd: v.cmd || String(v.id),
@@ -419,12 +427,13 @@ export class StalkerPortalProvider implements IPTVProvider {
 
   async getSeries(categoryId?: string): Promise<SeriesItem[]> {
     const items: SeriesItem[] = [];
-    for (let page = 1; page <= 3; page++) {
+    const targetCat = categoryId && categoryId !== "all" ? categoryId : "*";
+    for (let page = 1; page <= 10; page++) {
       const res = await this.request<StalkerOrderedList<StalkerVodRaw>>(
         "series",
         "get_ordered_list",
         {
-          category: categoryId && categoryId !== "all" ? categoryId : "*",
+          category: targetCat,
           p: String(page),
           sortby: "added",
         }
@@ -433,6 +442,13 @@ export class StalkerPortalProvider implements IPTVProvider {
       if (data.length === 0) break;
 
       for (const s of data) {
+        const rawCat = String(s.category_id ?? "");
+        const resolvedCat =
+          rawCat && rawCat !== "0"
+            ? rawCat
+            : targetCat !== "*"
+            ? targetCat
+            : "";
         items.push({
           id: String(s.id),
           name: s.name || s.o_name || `Série ${s.id}`,
@@ -443,7 +459,7 @@ export class StalkerPortalProvider implements IPTVProvider {
           genre: s.genres_str || undefined,
           releaseDate: s.year || undefined,
           rating: s.rating_imdb ? String(s.rating_imdb) : undefined,
-          categoryId: String(s.category_id ?? ""),
+          categoryId: resolvedCat,
         });
       }
 
